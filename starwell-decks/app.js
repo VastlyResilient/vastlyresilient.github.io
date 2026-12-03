@@ -362,7 +362,7 @@ async function loadRaw(){
   if(RAW || rawState === 'loading') return;
   rawState = 'loading';
   try{ const get = async (f, must) => { try{ const r = await fetch('../starwell-practice/research/' + f); if(!r.ok) throw new Error(r.status); return await r.json(); }catch(e){ if(must) throw e; return []; } };
-    const parts = await Promise.all([get('starwell_needs.json?v=20261119b', true), get('starwell_needs_nov24.json?v=20261124a', false)]);
+    const parts = await Promise.all([get('starwell_needs.json?v=20261119b', true), get('starwell_needs_nov24.json?v=20261124a', false), get('starwell_needs_dec3.json?v=20261203a', false)]);
     RAW = {}; parts.forEach(arr => arr.forEach(x => { if(x && x.id && x.scores) RAW[x.id] = x; })); rawState = 'ok'; }
   catch(e){ rawState = 'error'; }
   if(mounted === 'ws') render();
@@ -388,6 +388,9 @@ let drafts = {}; try{ drafts = JSON.parse(localStorage.getItem(dKey()) || '{}');
 const draft = id => drafts[id] || (drafts[id] = {stage:0, turn:0, response:'', email:'', cbDate:'', cbTime:'', contact:'', outcome:'', nextAction:'', date:'', time:'', note:'', quote:'', reached:0, turnOn:'', prep:''});
 const keep = () => { try{ localStorage.setItem(dKey(), JSON.stringify(drafts)); }catch(e){} };
 const scope = () => myShops();
+/* Shops from the newest research batch carry a "New" badge, so callers know they have not been called before. */
+const isNew = c => !!(c && c.added) && c.added === (window.STARWELL_DECKS || {}).newBatch;
+const newTag = c => isNew(c) ? '<span class="new-badge">New</span>' : '';
 
 /* ---------- the call scripts: three openers, four stages, shared answers ---------- */
 const OPN = {v1:'Total control', v2:'Appreciation', v3:'Helpful first', v4:'One true thing'};
@@ -597,10 +600,12 @@ function queueView(){
   const bob = user() === 'Bobby', src = bob ? [].concat((team && team.Dan) || [], (team && team.RJ) || []).map(fromServer) : calls;
   const held = all.filter(c => c.tier === 4 && (bob || c.caller === me() || !c.caller));
   const items = scope().map(c => { const s = state(c, src); return {c, k:s.k === 'due' ? 'follow-up' : s.k === 'done' ? 'done' : 'to-call', s}; }).concat(held.map(c => ({c, k:'hold', s:{label:'On hold', last:ready(c)[2]}})));
-  const count = k => k === 'all' ? items.length : items.filter(i => i.k === k).length;
-  const shown = items.filter(i => (qFilter === 'all' || i.k === qFilter) && shopMatch(i.c, qSearch));
+  const fresh = items.filter(i => isNew(i.c)).length;
+  if(qFilter === 'new' && !fresh) qFilter = 'all';
+  const count = k => k === 'all' ? items.length : k === 'new' ? fresh : items.filter(i => i.k === k).length;
+  const shown = items.filter(i => (qFilter === 'all' || (qFilter === 'new' ? isNew(i.c) : i.k === qFilter)) && shopMatch(i.c, qSearch));
   const q = bob ? [] : queue(), resume = q[0];
-  const filters = [['all','All'],['follow-up','Follow-ups'],['to-call','To call'],['done','Done']].concat(held.length ? [['hold','On hold']] : []);
+  const filters = [['all','All']].concat(fresh ? [['new','New']] : [], [['follow-up','Follow-ups'],['to-call','To call'],['done','Done']], held.length ? [['hold','On hold']] : []);
   app.className = ''; app.innerHTML = `
     ${!auth ? `<p class="notice page-notice">${pi('info')}<span>You're looking around as <b>${esc(guest)}</b>. <a href="#/signin">Sign in</a> to save calls.</span></p>` : ''}
     ${loadErr ? `<p class="notice warn page-notice" role="status">${pi('warning')}<span>Your saved calls could not be loaded, so statuses below may be out of date. ${esc(loadErr)} <button class="text-button" id="retry">Try again</button></span></p>` : ''}
@@ -609,7 +614,7 @@ function queueView(){
     <div class="queue-tools"><nav class="queue-filters" aria-label="Filter companies">${filters.map(f => `<button class="${qFilter === f[0] ? 'active' : ''}" aria-pressed="${qFilter === f[0]}" data-f="${f[0]}">${f[1]}<span>${count(f[0])}</span></button>`).join('')}</nav>
       <div class="search-field">${pi('magnifying-glass')}<input type="search" id="qs" aria-label="Search calling queue" placeholder="Find a company or phone number…" value="${esc(qSearch)}"></div></div>
     <div class="queue-list">${shown.map(({c, k, s}) => `<button class="queue-row ${k === 'hold' ? 'held' : ''}" data-id="${c.id}"><span class="queue-status ${k}">${k === 'follow-up' ? pi('clock') : k === 'done' ? pi('check-circle') : k === 'hold' ? pi('pause-circle') : '<span class="queue-status-dot"></span>'}${esc(k === 'to-call' && s.icon === 'circle' ? 'To call' : s.label)}</span>
-        <span class="queue-company"><strong>${esc(c.said)}</strong>${phoneHits(c, qSearch) ? `<span class="phone-hits">${phoneHits(c, qSearch)}</span>` : ''}<small>${esc(c.town)} · Ask for ${esc(c.ask)}${bob && c.caller ? ' · ' + esc(c.caller) + '\'s' : ''}</small></span><span class="queue-result">${esc(s.last || SYSN[c.lead] || '')}</span>${pi('caret-right')}</button>`).join('')
+        <span class="queue-company"><strong>${esc(c.said)}${newTag(c)}</strong>${phoneHits(c, qSearch) ? `<span class="phone-hits">${phoneHits(c, qSearch)}</span>` : ''}<small>${esc(c.town)} · Ask for ${esc(c.ask)}${bob && c.caller ? ' · ' + esc(c.caller) + '\'s' : ''}</small></span><span class="queue-result">${esc(s.last || SYSN[c.lead] || '')}</span>${pi('caret-right')}</button>`).join('')
       || `<div class="empty-state"><h2>${items.length ? 'No companies match' : 'No companies assigned'}</h2><p>${items.length ? 'Try another search or filter.' : 'Nothing is assigned to this account yet.'}</p>${items.length ? '<button class="text-button" id="clr">Show all companies</button>' : ''}</div>`}</div></main>`;
   $$('[data-f]').forEach(b => b.onclick = () => { qFilter = b.dataset.f; queueView(); });
   $$('.queue-row').forEach(b => b.onclick = () => go('#/w/' + b.dataset.id + '/prepare'));
@@ -625,7 +630,8 @@ function companyPanel(c, list, i, mode){
   const d = draft(c.id), contact = d.contact ? d.contact + ' (as told on the call)' : c.ask;
   return `<aside class="company-panel" aria-label="Current company">
     <button class="company-picker" id="pick" aria-haspopup="dialog">${pi('buildings-l')}<span>${esc(c.said)}</span>${pi('caret-down')}</button>
-    <h1>${esc(c.said)}</h1>
+    <h1>${esc(c.said)}${newTag(c)}</h1>
+    ${isNew(c) ? `<p class="new-note">${pi('sparkle-l')}New this week. Nobody on the team has called this shop yet.</p>` : ''}
     <p class="company-contact">${esc(c.town)} <span aria-hidden="true">·</span> Ask for <strong>${esc(contact)}</strong></p>
     <div class="company-navigation"><button class="icon-button" aria-label="Previous company" id="prv" ${i <= 0 ? 'disabled' : ''}>${pi('caret-left')}</button>
       <span aria-label="Company ${i + 1} of ${list.length}"><span class="count-desktop">Company </span>${i + 1}<span class="count-desktop"> of </span><span class="count-mobile"> / </span>${list.length}</span>
@@ -777,7 +783,7 @@ function pickerDialog(c, list){
   dialog('Choose a company', `<div class="search-field">${pi('magnifying-glass')}<input aria-label="Search companies" placeholder="Search company, town, contact or phone" type="search" id="ps"></div><p class="list-count" id="pc"></p><div class="picker-list" id="pl"></div>`, false, (d, close) => {
     const paint = () => { const v = $('#ps', d).value.toLowerCase().trim(), res = list.filter(x => shopMatch(x, v));
       $('#pc', d).textContent = res.length + (res.length === 1 ? ' company' : ' companies');
-      $('#pl', d).innerHTML = res.map(x => `<button data-id="${x.id}" class="${x.id === c.id ? 'selected' : ''}"><span><strong>${esc(x.said)}</strong>${phoneHits(x, v) ? `<span class="phone-hits">${phoneHits(x, v)}</span>` : ''}<small>${esc(x.town)} · ${esc(x.ask)} · ${esc(state(x).label)}</small></span>${x.id === c.id ? pi('check') : pi('caret-right')}</button>`).join('') || `<div class="empty-state"><h3>No matching companies</h3><p>Try another name, town, contact or phone number.</p></div>`;
+      $('#pl', d).innerHTML = res.map(x => `<button data-id="${x.id}" class="${x.id === c.id ? 'selected' : ''}"><span><strong>${esc(x.said)}${newTag(x)}</strong>${phoneHits(x, v) ? `<span class="phone-hits">${phoneHits(x, v)}</span>` : ''}<small>${esc(x.town)} · ${esc(x.ask)} · ${esc(state(x).label)}</small></span>${x.id === c.id ? pi('check') : pi('caret-right')}</button>`).join('') || `<div class="empty-state"><h3>No matching companies</h3><p>Try another name, town, contact or phone number.</p></div>`;
       $$('[data-id]', d).forEach(b => b.onclick = () => { close(); go('#/w/' + b.dataset.id + '/prepare'); }); };
     $('#ps', d).oninput = paint; paint();
   });
