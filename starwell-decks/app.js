@@ -362,7 +362,7 @@ async function loadRaw(){
   if(RAW || rawState === 'loading') return;
   rawState = 'loading';
   try{ const get = async (f, must) => { try{ const r = await fetch('../starwell-practice/research/' + f); if(!r.ok) throw new Error(r.status); return await r.json(); }catch(e){ if(must) throw e; return []; } };
-    const parts = await Promise.all([get('starwell_needs.json?v=20261119b', true), get('starwell_needs_nov24.json?v=20261124a', false), get('starwell_needs_dec3.json?v=20261203a', false)]);
+    const parts = await Promise.all([get('starwell_needs.json?v=20261119b', true), get('starwell_needs_nov24.json?v=20261124a', false), get('starwell_needs_dec3.json?v=20261203a', false), get('starwell_needs_dec3b.json?v=20261203b', false)]);
     RAW = {}; parts.forEach(arr => arr.forEach(x => { if(x && x.id && x.scores) RAW[x.id] = x; })); rawState = 'ok'; }
   catch(e){ rawState = 'error'; }
   if(mounted === 'ws') render();
