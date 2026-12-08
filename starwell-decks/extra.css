@@ -168,3 +168,28 @@ h1 .new-badge{font-size:13.5px;vertical-align:.3em}
 .lastcall-b .lc-facts dt{font-size:12.5px;font-weight:700;color:#8a6510}.lastcall-b .lc-facts dd{margin:1px 0 0;font-size:15px}
 @media print{.lastcall-b{break-inside:avoid}}
 @media (max-width:900px){.lastcall-b{grid-column:1/-1;width:100%;margin:6px 0 4px}}
+/* Wrap up: optional transcript to a short note */
+.tx{margin:4px 0 18px;border:1px solid var(--rule);border-radius:14px;background:#fff}
+.tx>summary{display:flex;align-items:center;gap:10px;min-height:56px;padding:0 16px;cursor:pointer;list-style:none;font-size:16px}
+.tx>summary::-webkit-details-marker{display:none}
+.tx>summary .icon{width:20px;height:20px;color:var(--brand)}
+.tx>summary>span{flex:1}.tx>summary>span span{color:var(--muted);font-weight:400}
+.tx[open]>summary .icon:last-child{transform:rotate(180deg)}
+.tx-body{padding:0 16px 16px;display:grid;gap:12px}
+.tx-intro{margin:0;color:var(--muted);font-size:15px}
+.tx-drop{position:relative;display:flex;align-items:center;gap:12px;padding:14px 16px;border:1.5px dashed #b9c6e4;border-radius:12px;background:#f6f8fd;cursor:pointer}
+.tx-drop:focus-within{outline:3px solid var(--brand);outline-offset:2px}
+.tx-drop .icon{flex:none;width:22px;height:22px;color:var(--brand)}
+.tx-drop span{display:grid;gap:2px}.tx-drop b{font-size:16px}.tx-drop small{color:var(--muted);font-size:13.5px}
+.tx-drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.tx-paste textarea{min-height:88px}
+.tx-consent{display:flex;gap:10px;align-items:center;font-size:15px;min-height:44px;cursor:pointer}.tx-consent input{flex:none;width:20px!important;height:20px!important;min-height:0!important;margin:0;padding:0}
+.tx-go{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.tx-go #tx-prog{color:var(--muted);font-size:14.5px}
+.tx-out{padding:16px;border-radius:12px;background:#f3f7ff;border:1px solid #d6e2fb}
+.tx-label{display:flex;align-items:center;gap:6px;margin:0 0 6px;font-size:13px;font-weight:700;letter-spacing:.04em;color:#0343c9}
+.tx-label .icon{width:16px;height:16px}
+.tx-sum{margin:0 0 10px;font-size:17px;line-height:1.5}
+.tx-out dl{display:grid;gap:6px;margin:0 0 12px;padding-top:10px;border-top:1px solid #d6e2fb}
+.tx-out dt{font-size:12.5px;font-weight:700;color:#3b5ba8}.tx-out dd{margin:1px 0 0;font-size:15px}
+.tx-use{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+@media (max-width:760px){.tx-use .button{flex:1 1 100%}}

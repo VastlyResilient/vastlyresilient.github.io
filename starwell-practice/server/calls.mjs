@@ -149,6 +149,52 @@ async function analyze(env, body){
   return {status:422, error:'The review did not come back in the right format (' + last + '). Nothing was saved. Try again.'};
 }
 
+/* ---- a short note of how the call went, written from a transcript, for the next callback ---- */
+const NOTE_SYSTEM = `You write the note a StarWell caller keeps after a phone call to a small Connecticut heating and cooling shop. StarWell offers shops free help. The next time anyone calls this shop, they read this note first, so it must help them pick up where this call left off.
+
+Write it as the caller's own note to themselves: first person ("I"), warm, plain, like a quick note a friendly person jots down after hanging up.
+
+The summary is 3 to 5 short sentences, in this order, skipping anything the call did not cover:
+1. Who picked up, and their role if they said it.
+2. What they said that matters for next time: when to call, who decides, what they care about or worry about, any pushback.
+3. How the call was left.
+4. What to say or do on the next call.
+
+Rules:
+- Use only what is in the transcript and the caller's notes. Never invent names, times, dates, prices or promises. If something is unclear, leave it out.
+- No grades, no coaching, no sales words. Do not judge the caller or the shop.
+- Keep names as they were said.
+
+Return ONLY a JSON object with exactly these keys:
+{"summary": "the 3 to 5 sentence note",
+ "spoke_with": "name and role of the person the caller talked to, as said on the call, or an empty string",
+ "next_step": "the one next step that was agreed or is clearly next, in a few words, or an empty string",
+ "their_words": "one short exact quote from the shop side worth remembering, or an empty string"}`;
+export function checkNote(a){
+  if(!a || typeof a !== 'object' || Array.isArray(a)) return 'not an object';
+  const keys = ['summary','spoke_with','next_step','their_words'];
+  for(const k of keys) if(typeof a[k] !== 'string') return 'missing ' + k;
+  for(const k of Object.keys(a)) if(!keys.includes(k)) return 'extra key ' + k;
+  if(a.summary.trim().length < 20 || a.summary.length > 1200) return 'summary';
+  if(a.spoke_with.length > 160 || a.next_step.length > 240 || a.their_words.length > 400) return 'too long';
+  return '';
+}
+async function summarize(env, body){
+  const user = str(JSON.stringify({shop:body.shop, outcome:body.outcome, caller:body.caller, callerNotes:body.notes, transcript:str(body.transcript, 60000)}), 70000);
+  let last = '';
+  for(let attempt = 0; attempt < 2; attempt++){
+    const messages = [{role:'system', content:NOTE_SYSTEM}, {role:'user', content:user + (attempt ? '\n\nYour last answer did not match the format (' + last + '). Return the JSON object exactly as specified.' : '')}];
+    const r = await fetch(XAI + '/chat/completions', {method:'POST', headers:{'Authorization':'Bearer ' + env.XAI_API_KEY, 'Content-Type':'application/json'},
+      body:JSON.stringify({model:env.XAI_TEXT_MODEL || 'grok-4', messages, temperature:0.2, max_tokens:700, response_format:{type:'json_object'}})});
+    if(!r.ok) return {status:502, error:'The summary service answered ' + r.status};
+    let a = null;
+    try{ a = JSON.parse((await r.json()).choices[0].message.content); }catch(e){ last = 'not valid JSON'; continue; }
+    last = checkNote(a);
+    if(last === '') return {status:200, note:{summary:a.summary.trim(), spoke_with:a.spoke_with.trim(), next_step:a.next_step.trim(), their_words:a.their_words.trim()}};
+  }
+  return {status:422, error:'The summary did not come back in the right format. Try again, or write the note yourself.'};
+}
+
 async function transcribe(env, buf, name){
   const fd = new FormData();
   fd.append('model', 'grok-voice-transcribe-2.0');
@@ -221,6 +267,12 @@ export async function handleCalls(req, env, raw, ip){
       if(!env.XAI_API_KEY) return json({error:'XAI_API_KEY not set'}, 500);
       const r = await analyze(env, {...body, caller:USERS[who]});
       return json(r.status === 200 ? {analysis:r.analysis} : {error:r.error}, r.status);
+    }
+    if(url.pathname === '/calls/summarize'){
+      if(!env.XAI_API_KEY) return json({error:'XAI_API_KEY not set'}, 500);
+      if(!str(body.transcript, 10).trim()) return json({error:'No transcript received.'}, 400);
+      const r = await summarize(env, {...body, caller:USERS[who]});
+      return json(r.status === 200 ? {note:r.note} : {error:r.error}, r.status);
     }
     return json({error:'Not found'}, 404);
   }catch(e){

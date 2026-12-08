@@ -762,6 +762,39 @@ function callHTML(c){
     <section class="responses" aria-label="Common responses"><h2>They say...</h2><div class="response-list">${shown.map(r => `<button class="${d.response === r[0] ? 'selected' : ''}" aria-pressed="${d.response === r[0]}" data-resp="${r[0]}"><span>${r[1]}</span>${pi('caret-right')}</button>`).join('')}</div>
       <button class="text-button more-responses" id="more" aria-expanded="${!!d.more}">${d.more ? 'Fewer responses' : 'More responses'}${pi('caret-down')}</button></section></main>`;
 }
+/* Optional transcript in Wrap up: a text file, pasted text or a recording becomes a short note of how the call went. */
+const AUDIO = /\.(m4a|mp3|wav|webm|ogg|mp4|aac)$/i, AUD = {};   // a chosen recording stays in memory only, never in the saved draft
+function txTurns(raw){
+  const lines = String(raw || '').replace(/\r/g, '').split('\n').map(l => l.trim())
+    .filter(l => l && !/^WEBVTT/i.test(l) && !/^\d+$/.test(l) && !/^(\d{1,2}:)?\d{1,2}:\d{2}([.,]\d+)?\s*-->/.test(l) && !/^NOTE\b/.test(l));
+  const turns = [], names = [];
+  for(const l of lines){
+    const m = l.match(/^(?:\[?[\d:.,]+\]?\s*)?([A-Z][\w .'&-]{0,30}?|Speaker \d+)\s*:\s+(.+)$/) || l.match(/^<v\s+([^>]+)>(.+)$/);
+    const who = m ? m[1].trim() : null, text = (m ? m[2] : l).replace(/<[^>]+>/g, '').trim();
+    if(!text) continue;
+    let sp = who == null ? (turns.length ? turns[turns.length - 1].sp : 0) : names.indexOf(who);
+    if(who != null && sp < 0){ names.push(who); sp = names.length - 1; }
+    const last = turns[turns.length - 1];
+    if(last && last.sp === sp) last.t += ' ' + text; else turns.push({sp, t:text, s:0});
+  }
+  return {turns:turns.slice(0, 400).map(t => ({sp:t.sp, t:t.t.slice(0, 1500), s:0})), names};
+}
+const txText = tx => tx.turns.map(t => ((tx.names && tx.names[t.sp]) || (t.sp === tx.callerSp ? 'Caller' : 'Shop')) + ': ' + t.t).join('\n').slice(0, 60000);
+function txHTML(c, d){
+  const x = d.sum, has = !!(d.tx && d.tx.turns && d.tx.turns.length);
+  return `<details class="tx" id="tx" ${d.txOpen || x ? 'open' : ''}><summary>${pi('file-text-l')}<span><b>Add a transcript or recording</b> <span>(optional)</span></span>${pi('caret-down')}</summary>
+    <div class="tx-body"><p class="tx-intro">We'll turn it into a short note of how the call went. You can edit the note before you save.</p>
+      <label class="tx-drop" for="tx-file">${pi('plus')}<span><b>${has ? esc(d.tx.source || 'Transcript added') : 'Choose a file'}</b><small>${has ? d.tx.turns.length + ' lines read. Choose another file to replace it.' : 'Transcript (.txt, .vtt, .srt) or recording (.m4a, .mp3, .wav), up to 40 MB'}</small></span>
+        <input type="file" id="tx-file" accept=".txt,.vtt,.srt,.md,text/plain,audio/*,.m4a,.mp3,.wav,.webm,.ogg,.mp4"></label>
+      <label class="form-label tx-paste">Or paste the transcript<textarea id="tx-paste" placeholder="Teresa: Masters Heating, this is Teresa.&#10;Dan: Hi Teresa, it's Dan over in Shelton…">${esc(d.txPaste || '')}</textarea></label>
+      <label class="tx-consent"><input type="checkbox" id="tx-consent" ${d.txConsent ? 'checked' : ''}><span>Everyone on the call knew it was being recorded.</span></label>
+      <div class="tx-go"><button type="button" class="button secondary" id="tx-run">${pi('sparkle-l')}${x ? 'Write it again' : 'Write the summary'}</button><span id="tx-prog" role="status"></span></div>
+      <p class="form-error" id="tx-err" role="alert" hidden></p>
+      ${x ? `<div class="tx-out"><p class="tx-label">${pi('sparkle-l')}Summary of the call</p><p class="tx-sum">${esc(x.summary)}</p>
+        ${x.spoke_with || x.next_step || x.their_words ? `<dl>${x.spoke_with ? `<div><dt>Spoke with</dt><dd>${esc(x.spoke_with)}</dd></div>` : ''}${x.next_step ? `<div><dt>Next step</dt><dd>${esc(x.next_step)}</dd></div>` : ''}${x.their_words ? `<div><dt>Their words</dt><dd>"${esc(x.their_words)}"</dd></div>` : ''}</dl>` : ''}
+        <div class="tx-use"><button type="button" class="button primary" id="tx-use">${pi('check')}Use as my note</button>${(d.note || '').trim() ? `<button type="button" class="button secondary" id="tx-add">Add below my note</button>` : ''}<button type="button" class="text-button" id="tx-drop">Discard</button></div></div>` : ''}
+    </div></details>`;
+}
 function wrapHTML(c){
   const d = draft(c.id), o = d.outcome, talk = TALK.includes(o), needDate = o === 'booked' || o === 'callback', canFollow = needDate || ['info','notnow','office'].includes(o);
   const reached = d.reached || [1,2,3,5][d.stage] || 1, turnOn = d.turnOn || RESP2TURN[d.lastResponse] || '';
@@ -777,6 +810,7 @@ function wrapHTML(c){
         <label class="form-label">Where did it turn? <span>(optional)</span><select id="w-turn"><option value="">Choose one</option>${Object.keys(TURNS).map(k => `<option value="${k}" ${turnOn === k ? 'selected' : ''}>${esc(TURNS[k])}</option>`).join('')}</select></label></div>
         <label class="form-label">His words <span>(optional, as close to exact as you can)</span><input type="text" id="w-quote" value="${esc(d.quote)}"></label>` : ''}
       <label class="form-label">How did it go? <span>(you'll see this the next time you call them)</span><textarea id="w-note" placeholder="Who you talked to, what they said, and what to say next time…">${esc(d.note)}</textarea></label>
+      ${txHTML(c, d)}
       <p role="alert" class="form-error" id="w-err" hidden></p>
       <div class="wrap-actions"><button type="button" class="text-button" id="w-back">${pi('arrow-left')}Back to call</button><button type="button" class="button secondary" id="w-save">Save call</button><button class="button primary" type="submit">Save &amp; next company${pi('arrow-right')}</button></div>
       <p class="wrap-status" id="w-status" role="status">${canLog() ? 'Your draft is kept on this device until you save.' : auth ? 'This account is view only.' : 'Sign in to save this call.'}</p>
@@ -871,6 +905,44 @@ function workspaceView(p){
     set('#w-email', v => d.email = v); set('#w-contact', v => d.contact = v); set('#w-next', v => d.nextAction = v); set('#w-date', v => d.date = v); set('#w-time', v => d.time = v);
     set('#w-reached', v => d.reached = +v); set('#w-turn', v => d.turnOn = v); set('#w-quote', v => d.quote = v); set('#w-note', v => d.note = v);
     $('#w-back').onclick = () => go('#/w/' + c.id + '/call');
+    const txd = $('#tx'); if(txd) txd.ontoggle = () => { d.txOpen = txd.open; keep(); };
+    set('#tx-paste', v => d.txPaste = v);
+    const tc = $('#tx-consent'); if(tc) tc.onchange = () => { d.txConsent = tc.checked; keep(); };
+    const txErr = m => { const e = $('#tx-err'); e.textContent = m; e.hidden = !m; $('#tx-prog').textContent = ''; const b = $('#tx-run'); if(b) b.disabled = false; };
+    const tf = $('#tx-file'); if(tf) tf.onchange = async () => {
+      const f = tf.files[0]; if(!f) return; txErr('');
+      if(f.size > 40 * 1024 * 1024) return txErr('That file is over 40 MB.');
+      if(AUDIO.test(f.name) || /^audio\//.test(f.type)){ AUD[c.id] = f; d.tx = null; $('.tx-drop b').textContent = f.name; $('.tx-drop small').textContent = 'Recording ready. It is turned into text when you write the summary.'; return; }
+      const text = await f.text(), t = txTurns(text);
+      if(!t.turns.length) return txErr('No lines of talk were found in that file.');
+      AUD[c.id] = null; d.tx = {turns:t.turns, names:t.names, callerSp:Math.max(0, t.names.findIndex(n => new RegExp('\\b' + user() + '\\b', 'i').test(n))), source:f.name}; keep();
+      $('.tx-drop b').textContent = f.name; $('.tx-drop small').textContent = t.turns.length + ' lines read. Choose another file to replace it.'; };
+    const run = $('#tx-run'); if(run) run.onclick = async () => {
+      txErr(''); const paste = (d.txPaste || '').trim();
+      if(!d.tx && !AUD[c.id] && !paste) return txErr('Choose a file or paste the transcript first.');
+      if(!d.txConsent) return txErr('Check the box to confirm everyone knew the call was recorded.');
+      if(!auth) return txErr('Sign in to write a summary.');
+      run.disabled = true; const prog = $('#tx-prog');
+      try{
+        if(AUD[c.id]){ prog.textContent = 'Turning the recording into text…'; const f = AUD[c.id];
+          const r = await fetch(SERVER + '/calls/transcribe', {method:'POST', headers:{'Content-Type':'application/octet-stream', 'X-Token':auth.token, 'X-File-Name':f.name.replace(/[^\w.\- ]/g, '')}, body:f});
+          const j = await r.json(); if(!r.ok) throw new Error(j.error || 'The recording could not be turned into text.');
+          d.tx = {turns:j.turns, callerSp:j.callerSp, duration:j.duration, names:(j.speakers || []).map(sp => sp === j.callerSp ? user() : 'Shop'), source:f.name}; AUD[c.id] = null; }
+        else if(!d.tx || paste){ if(paste){ const t = txTurns(paste); if(!t.turns.length) throw new Error('No lines of talk were found in the pasted text.'); d.tx = {turns:t.turns, names:t.names, callerSp:Math.max(0, t.names.findIndex(n => new RegExp('\\b' + user() + '\\b', 'i').test(n))), source:'Pasted transcript'}; } }
+        prog.textContent = 'Writing the summary…';
+        const res = await api('/calls/summarize', {shop:{name:c.said, town:c.town, askFor:c.ask}, outcome:d.outcome ? (OUTS.find(x => x[0] === d.outcome) || [])[1] : 'not chosen yet', notes:d.note || '', transcript:txText(d.tx)});
+        d.sum = res.note; keep(); rer();
+      }catch(e){ txErr(e.message + ' Your transcript is still here.'); }
+    };
+    const fill = (mode) => { const x = d.sum; if(!x) return;
+      d.note = mode === 'add' && (d.note || '').trim() ? d.note.trim() + '\n\n' + x.summary : x.summary;
+      if(x.spoke_with && !d.contact) d.contact = x.spoke_with;
+      if(x.next_step && !d.nextAction) d.nextAction = x.next_step;
+      if(x.their_words && !d.quote) d.quote = x.their_words;
+      d.sum = null; d.txOpen = false; keep(); rer(); toast('Summary added to your note. Edit it if anything is off.'); };
+    const tu = $('#tx-use'); if(tu) tu.onclick = () => fill('use');
+    const ta = $('#tx-add'); if(ta) ta.onclick = () => fill('add');
+    const tdp = $('#tx-drop'); if(tdp) tdp.onclick = () => { d.sum = null; keep(); rer(); };
     const fail = (m, focus) => { const e = $('#w-err'); e.textContent = m; e.hidden = false; if(focus && $(focus)) $(focus).focus(); };
     const submit = async next => {
       if(saving) return; $('#w-err').hidden = true;
@@ -883,6 +955,7 @@ function workspaceView(p){
       const talk = TALK.includes(o), follow = needDate || ['info','notnow','office'].includes(o);
       const call = {id:d.callId || (d.callId = newId()), caller:user(), shop:c.id, shopName:c.said, at:d.at || (d.at = new Date().toISOString()), kind:talk ? 'talk' : 'quick', outcome:o,
         stage:talk ? (+($('#w-reached') || {}).value || d.reached || 1) : 0, turn:talk ? (($('#w-turn') || {}).value || '') : '', notes:d.note || '', quote:talk ? d.quote || '' : '', email:o === 'info' || o === 'office' ? (d.email || '').trim() : '', time:needDate ? (d.time || d.cbTime || '') : '', contact:d.contact || '', opener:shopScript(c) ? opener(c).slice(0, 2) : '',
+        transcript:d.tx && d.tx.turns && d.tx.turns.length ? {turns:d.tx.turns, callerSp:d.tx.callerSp || 0, duration:d.tx.duration || 0} : undefined,
         next:follow && (d.nextAction || date) ? {action:(d.nextAction || (o === 'office' ? 'Call back' : 'Follow up')) + (needDate && (d.time || d.cbTime) ? ' at ' + (d.time || d.cbTime) : ''), date:date || ''} : {}};
       keep(); saving = true; $('#w-status').textContent = 'Saving…'; $$('.wrap-actions button').forEach(b => b.disabled = true);
       try{ await api('/calls/save', {call:toServer(call)}); }
