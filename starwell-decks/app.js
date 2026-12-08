@@ -516,6 +516,18 @@ function reply(key, c){
   if(key === 'custom') r.cue = b.stop + ' For this shop, listen for: ' + c.custom;
   return r;
 }
+/* The last call's details, written up so a callback starts where the last call left off. */
+function lastFacts(x){ return [x.contact && ['user-l','Spoke with', x.contact], x.next && x.next.action && ['calendar-check','Next step', x.next.action + (x.next.date ? ', by ' + nice(x.next.date) : '') + (x.time ? ' (' + x.time + ')' : '')], x.quote && ['chat-circle-l','Their words', '"' + x.quote + '"'], x.email && ['envelope-simple','Email', x.email]].filter(Boolean); }
+function lastCallRail(c){
+  const cs = callsOf(c.id); if(!cs.length) return '';
+  const x = cs[cs.length - 1], f = lastFacts(x);
+  return `<section class="lastcall-b" aria-label="Last call">
+    <h2>${pi('clock')}Last call <span>${esc(nice(x.at))}</span></h2>
+    <p class="lc-out">${esc(outLabel(x))}${cs.length > 1 ? `<span> · call ${cs.length}</span>` : ''}</p>
+    ${x.notes ? `<p class="lc-note">${esc(x.notes)}</p>` : ''}
+    ${f.length ? `<dl class="lc-facts">${f.map(r => `<div><dt>${esc(r[1])}</dt><dd>${esc(r[2])}</dd></div>`).join('')}</dl>` : ''}
+  </section>`;
+}
 const lastCall = (c, src) => { const cs = callsOf(c.id, src); return cs[cs.length - 1]; };
 function relationship(c){
   const cs = callsOf(c.id), last = cs[cs.length - 1];
@@ -637,6 +649,7 @@ function companyPanel(c, list, i, mode){
       <span aria-label="Company ${i + 1} of ${list.length}"><span class="count-desktop">Company </span>${i + 1}<span class="count-desktop"> of </span><span class="count-mobile"> / </span>${list.length}</span>
       <button class="icon-button" aria-label="Next company" id="nxt" ${i >= list.length - 1 ? 'disabled' : ''}>${pi('caret-right')}</button></div>
     ${rd[0] === 'hold' ? `<div class="phone-unavailable">${pi('pause-circle')}On hold. Do not dial.</div>` : c.phone ? `<a class="button dial-button" href="tel:${esc(String(c.phone).replace(/[^\d]/g,''))}">${pi('phone-l')}<span>Dial ${esc(c.phone)}</span></a>` : `<div class="phone-unavailable">${pi('phone')}Phone not supplied</div>`}
+    ${lastCallRail(c)}
     ${rd[0] !== 'ready' ? `<p class="number-caution"><b>${esc(rd[1])}.</b> ${esc(rd[2])} <button data-src>Review sources</button>.</p>` : ''}
     ${mode === 'prepare' ? '' : `<section class="company-brief" id="brief"><h2>${pi('file-text-l')}Company brief</h2>
       <button class="brief-toggle" id="bt" aria-expanded="false">${pi('file-text-l')}Company brief${pi('caret-down')}</button>
@@ -763,7 +776,7 @@ function wrapHTML(c){
       ${talk ? `<div class="followup-fields"><label class="form-label">How far did the conversation get? <span>(suggested from the guide)</span><select id="w-reached">${STAGES.map((s,i) => `<option value="${i + 1}" ${reached === i + 1 ? 'selected' : ''}>${i + 1}. ${s}</option>`).join('')}</select></label>
         <label class="form-label">Where did it turn? <span>(optional)</span><select id="w-turn"><option value="">Choose one</option>${Object.keys(TURNS).map(k => `<option value="${k}" ${turnOn === k ? 'selected' : ''}>${esc(TURNS[k])}</option>`).join('')}</select></label></div>
         <label class="form-label">His words <span>(optional, as close to exact as you can)</span><input type="text" id="w-quote" value="${esc(d.quote)}"></label>` : ''}
-      <label class="form-label">Call note <span>(optional)</span><textarea id="w-note" placeholder="What matters, or something to remember…">${esc(d.note)}</textarea></label>
+      <label class="form-label">How did it go? <span>(you'll see this the next time you call them)</span><textarea id="w-note" placeholder="Who you talked to, what they said, and what to say next time…">${esc(d.note)}</textarea></label>
       <p role="alert" class="form-error" id="w-err" hidden></p>
       <div class="wrap-actions"><button type="button" class="text-button" id="w-back">${pi('arrow-left')}Back to call</button><button type="button" class="button secondary" id="w-save">Save call</button><button class="button primary" type="submit">Save &amp; next company${pi('arrow-right')}</button></div>
       <p class="wrap-status" id="w-status" role="status">${canLog() ? 'Your draft is kept on this device until you save.' : auth ? 'This account is view only.' : 'Sign in to save this call.'}</p>

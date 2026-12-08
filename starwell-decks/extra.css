@@ -157,3 +157,14 @@ h1 .new-badge{font-size:13.5px;vertical-align:.3em}
 .new-note{display:flex;gap:8px;align-items:center;margin:-2px 0 10px;color:#17663a;font-size:14.5px;font-weight:600}
 .new-note .icon{width:18px;height:18px}
 @media print{.new-badge{border:1px solid #17663a;background:none}}
+
+/* Last call: a box in the left panel, on Prepare, Call and Wrap up, so a callback starts where the last call left off */
+.lastcall-b{margin:14px 0 12px;padding:14px 16px;border-radius:14px;background:#fff7e6;border:1px solid #ecd39b}
+.lastcall-b h2{display:flex;align-items:center;gap:7px;margin:0 0 6px;font-size:15px;font-weight:700;color:#7a5200}
+.lastcall-b h2 .icon{width:18px;height:18px}.lastcall-b h2 span{margin-left:auto;font-weight:600;color:#9a7a3a}
+.lastcall-b .lc-out{margin:0 0 8px;font-weight:700;font-size:16px}.lastcall-b .lc-out span{font-weight:500;color:var(--muted)}
+.lastcall-b .lc-note{margin:0 0 10px;font-size:15.5px;line-height:1.5}
+.lastcall-b .lc-facts{margin:0;display:grid;gap:7px;padding-top:9px;border-top:1px solid #f0dfb5}
+.lastcall-b .lc-facts dt{font-size:12.5px;font-weight:700;color:#8a6510}.lastcall-b .lc-facts dd{margin:1px 0 0;font-size:15px}
+@media print{.lastcall-b{break-inside:avoid}}
+@media (max-width:900px){.lastcall-b{grid-column:1/-1;width:100%;margin:6px 0 4px}}
