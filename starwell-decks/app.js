@@ -362,7 +362,7 @@ async function loadRaw(){
   if(RAW || rawState === 'loading') return;
   rawState = 'loading';
   try{ const get = async (f, must) => { try{ const r = await fetch('../starwell-practice/research/' + f); if(!r.ok) throw new Error(r.status); return await r.json(); }catch(e){ if(must) throw e; return []; } };
-    const parts = await Promise.all([get('starwell_needs.json?v=20261119b', true), get('starwell_needs_nov24.json?v=20261124a', false), get('starwell_needs_dec3.json?v=20261203a', false), get('starwell_needs_dec3b.json?v=20261203b', false)]);
+    const parts = await Promise.all([get('starwell_needs.json?v=20261119b', true), get('starwell_needs_nov24.json?v=20261124a', false), get('starwell_needs_dec3.json?v=20261203a', false), get('starwell_needs_dec3b.json?v=20261203b', false), get('starwell_needs_dec10.json?v=20261210a', false)]);
     RAW = {}; parts.forEach(arr => arr.forEach(x => { if(x && x.id && x.scores) RAW[x.id] = x; })); rawState = 'ok'; }
   catch(e){ rawState = 'error'; }
   if(mounted === 'ws') render();
@@ -390,7 +390,7 @@ const keep = () => { try{ localStorage.setItem(dKey(), JSON.stringify(drafts)); 
 const scope = () => myShops();
 /* Shops from the newest research batch carry a "New" badge, so callers know they have not been called before. */
 const isNew = c => !!(c && c.added) && c.added === (window.STARWELL_DECKS || {}).newBatch;
-const newTag = c => isNew(c) ? '<span class="new-badge">New</span>' : '';
+const newTag = c => (isNew(c) ? '<span class="new-badge">New</span>' : '') + (c && c.basic ? '<span class="quick-badge">Quick check</span>' : '');
 
 /* ---------- the call scripts: three openers, four stages, shared answers ---------- */
 const OPN = {v1:'Total control', v2:'Appreciation', v3:'Helpful first', v4:'One true thing'};
@@ -655,7 +655,7 @@ function companyPanel(c, list, i, mode){
       <button class="brief-toggle" id="bt" aria-expanded="false">${pi('file-text-l')}Company brief${pi('caret-down')}</button>
       <div class="brief-content"><dl class="brief-list">
         <div><dt>${pi('user-l')}<span class="sr-only">Contact</span></dt><dd><strong>Talk to ${esc(c.ask)}</strong></dd></div>
-        <div><dt>${pi('desktop-l')}<span class="sr-only">Topic</span></dt><dd><strong>Lead with:</strong> ${SYSN[c.lead] || 'Not set'}</dd></div>
+        <div><dt>${pi('desktop-l')}<span class="sr-only">Topic</span></dt><dd><strong>Lead with:</strong> ${c.basic ? 'Questions first' : (SYSN[c.lead] || 'Not set')}</dd></div>
         <div><dt>${pi('file-text-l')}<span class="sr-only">Research</span></dt><dd><strong>Research note:</strong> ${esc(short(note) || 'Ask how things work today.')}</dd></div>
         <div><dt>${pi('chat-circle-l')}<span class="sr-only">Reminder</span></dt><dd>Ask how it works today. Let them tell you.</dd></div>
       </dl><button class="source-link text-button" data-src>View sources${pi('arrow-square-out')}</button></div></section>`}</aside>`;
@@ -675,15 +675,16 @@ function prepareHTML(c){
   const ess = `${rd[0] !== 'ready' ? `<p class="notice warn">${pi('warning')}<span><b>${esc(rd[1])}.</b> ${esc(rd[2])}</span></p>` : ''}
     <dl class="glance">
       <div><dt>Ask for</dt><dd><strong>${esc(c.ask)}</strong>${conf ? `<span class="tag ${conf[0]}">${esc(conf[1])}</span>` : ''}</dd></div>
-      <div><dt>Lead with</dt><dd><strong>${SYSN[c.lead] || 'Not set'}</strong></dd></div>
+      <div><dt>Lead with</dt><dd><strong>${c.basic ? 'Questions first' : (SYSN[c.lead] || 'Not set')}</strong></dd></div>
       <div><dt>Last call</dt><dd>${esc(rel.text)}${rel.sub ? ' ' + esc(rel.sub) : ''}</dd></div>
     </dl>
     ${sn.tie.length ? `<p class="field-help">Local tie: ${sn.tie.map(esc).join(' ')}</p>` : ''}
     <div class="brief-grid">
-      <section class="brief-card pain wide"><h3>${pi('warning')}Pain points<span class="tag ok">${esc(seen)}</span></h3>
+      ${c.basic ? `<section class="brief-card pain wide"><h3>${pi('info')}What we know<span class="tag ok">${esc(seen)}</span></h3>
+        <ul><li>The owner, the phone number and the Google reviews are verified.</li><li>Nobody has looked at the website, the phones or the Google listing yet. That full look comes next.</li><li>Until then, ask and let him tell you what's getting in the way.</li></ul></section>` : `<section class="brief-card pain wide"><h3>${pi('warning')}Pain points<span class="tag ok">${esc(seen)}</span></h3>
         ${shots.length ? `<div class="shots">${shots.map((x,i) => `<button class="shot" data-shot="${i}" aria-label="Open screenshot ${i + 1} of ${shots.length} for ${esc(c.said)}"><img src="${esc(x.f)}" alt="${esc(x.t)}" loading="lazy">${i === 0 ? `<span>${pi('magnifying-glass')}${shots.length} screenshot${shots.length === 1 ? '' : 's'}</span>` : ''}</button>`).join('')}</div>` : ''}
         ${fx.length ? `<ol class="fx">${fx.map(f => `<li><span class="fx-sys">${SYSN[f.s] || ''}</span><dl><div><dt>What we saw</dt><dd>${esc(f.see)}</dd></div>${f.why ? `<div><dt>Why it matters</dt><dd>${esc(f.why)}${isUrl(f.u) ? ` <a class="src" href="${esc(f.u)}" target="_blank" rel="noopener">${esc(f.src)}</a>` : ''}</dd></div>` : ''}${f.fix ? `<div><dt>The fix</dt><dd>${esc(f.fix)}</dd></div>` : ''}</dl></li>`).join('')}</ol>`
-          : pains.length ? `<ol>${pains.map(x => `<li>${esc(x.p || x.t)}${isUrl(x.u) ? ` <a class="src" href="${esc(String(x.u).split(' ')[0])}" target="_blank" rel="noopener">Source</a>` : ''}</li>`).join('')}</ol>` : '<p>Ask how things work today, and let them tell you.</p>'}</section>
+          : pains.length ? `<ol>${pains.map(x => `<li>${esc(x.p || x.t)}${isUrl(x.u) ? ` <a class="src" href="${esc(String(x.u).split(' ')[0])}" target="_blank" rel="noopener">Source</a>` : ''}</li>`).join('')}</ol>` : '<p>Ask how things work today, and let them tell you.</p>'}</section>`}
       <section class="brief-card good"><h3>${pi('check-circle')}Strengths<span class="tag ok">${esc(seen)}</span></h3>
         ${goods.length ? `<ul>${goods.map(x => `<li>${esc(pt(x))}</li>`).join('')}</ul>` : '<p>Ask what he is proudest of.</p>'}</section>
       ${dns.length && rd[0] !== 'hold' ? `<section class="brief-card never"><h3>${pi('x')}Do not say</h3><ul>${dns.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
