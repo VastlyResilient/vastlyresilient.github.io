@@ -52,6 +52,13 @@ const readOutbox = () => { try{ return JSON.parse(localStorage.getItem(obKey()) 
 const writeOutbox = a => { try{ if(a.length) localStorage.setItem(obKey(), JSON.stringify(a)); else localStorage.removeItem(obKey()); }catch(e){} };
 const toOutbox = call => { const a = readOutbox().filter(x => x.id !== call.id); a.push(call); writeOutbox(a); };
 const offOutbox = id => writeOutbox(readOutbox().filter(x => x.id !== id));
+/* Archive: a permanent copy on this device of every call this caller has logged here or seen on the server.
+   Nothing ever removes an entry; an undone or deleted call is only marked. If the server is ever missing
+   a call the archive has, the call goes back into the outbox and uploads again. */
+const arKey = () => 'sw_archive_' + user();
+const readArchive = () => { try{ return JSON.parse(localStorage.getItem(arKey()) || '{}'); }catch(e){ return {}; } };
+const toArchive = list => { if(!auth || user() === 'Bobby') return; const a = readArchive(); list.forEach(c => { if(c && c.id) a[c.id] = Object.assign({}, a[c.id] && a[c.id]._gone ? {_gone:a[c.id]._gone} : {}, c); }); try{ localStorage.setItem(arKey(), JSON.stringify(a)); }catch(e){} };
+const markGone = id => { const a = readArchive(); if(a[id]){ a[id]._gone = new Date().toISOString(); try{ localStorage.setItem(arKey(), JSON.stringify(a)); }catch(e){} } };
 let flushing = false;
 async function flushOutbox(){
   if(flushing || !auth || user() === 'Bobby') return 0;
@@ -75,7 +82,10 @@ async function ensure(){
   if(loaded || !auth) return;
   try{ const r = await api('/calls/list');
     if(r.team) team = r.team; else { const local = calls.filter(c => c._u); calls = (r.calls || []).map(fromServer); local.forEach(c => { const i = calls.findIndex(x => x.id === c.id); if(i >= 0) calls[i] = c; else calls.push(c); }); writeCache(); local.forEach(c => push(c));
-      readOutbox().forEach(c => { if(!calls.some(x => x.id === c.id)) calls.push(c); }); }
+      readOutbox().forEach(c => { if(!calls.some(x => x.id === c.id)) calls.push(c); });
+      const gone = new Set(r.deleted || []), ar = readArchive();
+      Object.values(ar).forEach(c => { if(!c._gone && !gone.has(c.id) && !calls.some(x => x.id === c.id)){ const x = Object.assign({}, c); delete x._gone; toOutbox(x); calls.push(x); } });
+      gone.forEach(markGone); toArchive(calls); }
     loadErr = ''; }
   catch(e){ loadErr = e.message; }
   loaded = true; lastLoad = Date.now();
@@ -88,8 +98,8 @@ const fromServer = s => ({id:s.id, caller:s.caller, shop:s.shop, shopName:s.shop
   kind:(s.answers && s.answers.kind) || (QUICK[s.outcome] ? 'quick' : 'talk'), notes:(s.answers && s.answers.notes) || '', line:(s.answers && s.answers.line) || '', quote:(s.answers && s.answers.quote) || '', email:(s.answers && s.answers.email) || '', time:(s.answers && s.answers.time) || '', contact:(s.answers && s.answers.contact) || '', opener:(s.answers && s.answers.opener) || '', next:s.next || {}, transcript:s.transcript, analysis:s.analysis, followups:s.followups});
 const timers = {};
 function push(c){ clearTimeout(timers[c.id]); timers[c.id] = setTimeout(async () => { try{ await api('/calls/save', {call:toServer(c)}); delete c._u; writeCache(); status('Saved'); }catch(e){ status('Saved on this device'); } }, 500); }
-function save(c){ c._u = 1; const i = calls.findIndex(x => x.id === c.id); if(i >= 0) calls[i] = c; else calls.push(c); writeCache(); dirty = true; status('Saving…'); push(c); }
-async function remove(id){ calls = calls.filter(c => c.id !== id); writeCache(); dirty = true; try{ await api('/calls/delete', {id}); }catch(e){} }
+function save(c){ toArchive([c]); c._u = 1; const i = calls.findIndex(x => x.id === c.id); if(i >= 0) calls[i] = c; else calls.push(c); writeCache(); dirty = true; status('Saving…'); push(c); }
+async function remove(id){ markGone(id); offOutbox(id); calls = calls.filter(c => c.id !== id); writeCache(); dirty = true; try{ await api('/calls/delete', {id}); }catch(e){} }
 function status(t){ const el = $('#savestate'); if(el) el.textContent = t; }
 const newId = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -655,6 +665,7 @@ function queueView(){
     ${!bob && auth && pendingDrafts().length ? `<div class="notice warn page-notice unsaved-note" role="status">${pi('warning')}<span><b>${pendingDrafts().length === 1 ? '1 call on this device is not saved yet.' : pendingDrafts().length + ' calls on this device are not saved yet.'}</b> Open each one, check it, and press Save call. ${pendingDrafts().map(id => `<a href="#/w/${id}/wrap">${esc(byId(id).said)}</a>`).join(' · ')}</span></div>` : ''}
     ${!bob && auth && readOutbox().length ? `<p class="notice page-notice" role="status">${pi('arrows-clockwise')}<span>${readOutbox().length === 1 ? '1 call is' : readOutbox().length + ' calls are'} saved on this device and waiting to upload. <button class="text-button" id="flush">Upload now</button></span></p>` : ''}
     <main class="queue-panel" id="main-content" tabindex="-1"><div class="queue-heading"><div><p class="eyebrow">${bob ? 'TEAM QUEUE' : 'YOUR CALLING QUEUE'}</p><h1>${bob ? 'All companies' : 'Your companies'}</h1></div>
+      ${bob ? `<span class="export-tools"><button class="button secondary" id="dl-csv">${pi('arrow-square-out')}Download all calls (spreadsheet)</button><button class="text-button" id="dl-json">Full backup file</button></span>` : ''}
       ${resume ? `<a class="button primary" href="#/w/${resume.id}/prepare">${items.some(i => i.k !== 'to-call' || i.s.icon !== 'circle') ? 'Next company' : 'Start calling'}${pi('caret-right')}</a>` : ''}</div>
     <div class="queue-tools"><nav class="queue-filters" aria-label="Filter companies">${filters.map(f => `<button class="${qFilter === f[0] ? 'active' : ''}" aria-pressed="${qFilter === f[0]}" data-f="${f[0]}">${f[1]}<span>${count(f[0])}</span></button>`).join('')}</nav>
       <div class="search-field">${pi('magnifying-glass')}<input type="search" id="qs" aria-label="Search calling queue" placeholder="Find a company or phone number…" value="${esc(qSearch)}"></div></div>
@@ -666,6 +677,16 @@ function queueView(){
   $('#qs').oninput = e => { qSearch = e.target.value; const p = e.target.selectionStart; queueView(); const i = $('#qs'); i.focus(); i.setSelectionRange(p, p); };
   const clr = $('#clr'); if(clr) clr.onclick = () => { qSearch = ''; qFilter = 'all'; queueView(); };
   const rt = $('#retry'); if(rt) rt.onclick = () => { loaded = false; render(); };
+  const dl = async kind => { try{ const r = await api('/calls/export'), day = new Date().toISOString().slice(0, 10);
+      if(kind === 'json') return download('StarWell calls backup ' + day + '.json', JSON.stringify(r, null, 1), 'application/json');
+      const cols = ['caller','company','shop_id','date','outcome','spoke_with','note','their_words','email','next_action','next_date','opener','deleted'];
+      const q = v => { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+      const rows = []; ['Dan', 'RJ'].forEach(w => (r[w] || []).forEach(c => { const a = c.answers || {}, n = c.next || {};
+        rows.push([w, c.shopName, c.shop, (c.at || c.updated || '').slice(0, 16).replace('T', ' '), (OUTS.find(o => o[0] === c.outcome) || [0, c.outcome])[1], a.contact, a.notes, a.quote, a.email, n.action, n.date, a.opener, c.deleted ? 'yes' : ''].map(q).join(',')); }));
+      rows.sort(); download('StarWell calls ' + day + '.csv', [cols.join(',')].concat(rows).join('\n'), 'text/csv');
+    }catch(e){ toast('Could not download: ' + e.message); } };
+  const dc = $('#dl-csv'); if(dc) dc.onclick = () => dl('csv');
+  const dj = $('#dl-json'); if(dj) dj.onclick = () => dl('json');
   const fl = $('#flush'); if(fl) fl.onclick = async () => { fl.disabled = true; const n = await flushOutbox(); if(!n){ toast('Still no connection to the server. The calls stay saved on this device.'); queueView(); } };
 }
 
@@ -992,7 +1013,7 @@ function workspaceView(p){
         stage:talk ? (+($('#w-reached') || {}).value || d.reached || 1) : 0, turn:talk ? (($('#w-turn') || {}).value || '') : '', notes:d.note || '', quote:talk ? d.quote || '' : '', email:o === 'info' || o === 'office' ? (d.email || '').trim() : '', time:needDate ? (d.time || d.cbTime || '') : '', contact:d.contact || '', opener:shopScript(c) ? opener(c).slice(0, 2) : '',
         transcript:d.tx && d.tx.turns && d.tx.turns.length ? {turns:d.tx.turns, callerSp:d.tx.callerSp || 0, duration:d.tx.duration || 0} : undefined,
         next:follow && (d.nextAction || date) ? {action:(d.nextAction || (o === 'office' ? 'Call back' : 'Follow up')) + (needDate && (d.time || d.cbTime) ? ' at ' + (d.time || d.cbTime) : ''), date:date || ''} : {}};
-      keep(); toOutbox(call); saving = true; $('#w-status').textContent = 'Saving…'; $$('.wrap-actions button').forEach(b => b.disabled = true);
+      keep(); toOutbox(call); toArchive([call]); saving = true; $('#w-status').textContent = 'Saving…'; $$('.wrap-actions button').forEach(b => b.disabled = true);
       let onDevice = false;
       try{ await api('/calls/save', {call:toServer(call)}); offOutbox(call.id); }
       catch(e){ saving = false;
@@ -1002,7 +1023,7 @@ function workspaceView(p){
       const kept = Object.assign({}, d); drafts[c.id] = undefined; delete drafts[c.id]; draft(c.id).prep = kept.prep; keep(); dirty = true;
       const nx = next ? queue().filter(x => x.id !== c.id)[0] : null;
       toast(onDevice ? 'Call saved on this device. The connection dropped, so it will upload by itself as soon as it is back.' : 'Call logged for ' + c.said + ': ' + outLabel(call) + '.', async () => {
-        offOutbox(call.id);
+        offOutbox(call.id); markGone(call.id);
         try{ await api('/calls/delete', {id:call.id}); }catch(e){ toast('Undo failed: ' + e.message + ' The call is still saved.'); return; }
         calls = calls.filter(x => x.id !== call.id); writeCache(); drafts[c.id] = kept; keep(); dirty = true; toastState = {msg:'Call log for ' + c.said + ' undone. Your draft is back.'}; if(location.hash === '#/w/' + c.id + '/wrap') render(); else go('#/w/' + c.id + '/wrap'); });
       if(next) go(nx ? '#/w/' + nx.id + '/prepare' : '#/queue'); else go('#/w/' + c.id + '/prepare');
@@ -1050,3 +1071,5 @@ document.addEventListener('visibilitychange', () => {
   flushOutbox();
   if(loaded && Date.now() - lastLoad > 120000 && ['queue', 'progress'].includes(mounted)){ loaded = false; render(); }
 });
+
+function download(name, text, type){ const u = URL.createObjectURL(new Blob([text], {type})), a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }

@@ -51,17 +51,60 @@ function missed(k){   // only wrong passwords count
   if(tries.size > 2000) for(const [x, v] of tries) if(Date.now() - v[v.length - 1] > 9e5) tries.delete(x);
 }
 
-/* ---- storage: one JSON file per caller ---- */
+/* ---- storage: one JSON file per caller, plus two copies that are only ever added to ----
+   1. calls-<name>.json            the current calls (rewritten safely on each save)
+   2. journal/calls-<name>.jsonl   every save and every delete, one line each, appended and never rewritten
+   3. snapshots/calls-<name>-<day>.json   a full copy taken once a day, never removed
+   A delete only marks a call as deleted; the call stays in the file. Nothing here ever removes data. */
 const dir = env => env.DATA_DIR || path.join(process.cwd(), 'data');
 const file = (env, key) => path.join(dir(env), 'calls-' + key + '.json');
+const journal = (env, key) => path.join(dir(env), 'journal', 'calls-' + key + '.jsonl');
+const snapshot = (env, key, day) => path.join(dir(env), 'snapshots', 'calls-' + key + '-' + day + '.json');
 let chain = Promise.resolve();
 const locked = fn => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
-async function load(env, key){ try{ return JSON.parse(await fs.readFile(file(env, key), 'utf8')); }catch(e){ return []; } }
+async function load(env, key){
+  let txt;
+  try{ txt = await fs.readFile(file(env, key), 'utf8'); }catch(e){ if(e.code === 'ENOENT') return rebuild(env, key); throw e; }
+  try{ return JSON.parse(txt); }
+  catch(e){   // a damaged file is never overwritten with less: keep the damaged copy, rebuild, and write the rebuilt file
+    await fs.copyFile(file(env, key), file(env, key) + '.damaged-' + Date.now()).catch(() => {});
+    const calls = await rebuild(env, key);
+    if(calls.length) await save(env, key, calls);
+    return calls;
+  }
+}
+/* Rebuild the current calls from the newest daily snapshot plus every journal line
+   (used only if the main file is missing or damaged). */
+async function rebuild(env, key){
+  const byId = new Map();
+  try{ const snaps = (await fs.readdir(path.join(dir(env), 'snapshots'))).filter(f => f.startsWith('calls-' + key + '-')).sort();
+    if(snaps.length) JSON.parse(await fs.readFile(path.join(dir(env), 'snapshots', snaps[snaps.length - 1]), 'utf8')).forEach(c => c && c.id && byId.set(c.id, c)); }catch(e){}
+  let lines = [];
+  try{ lines = (await fs.readFile(journal(env, key), 'utf8')).split('\n'); }catch(e){}
+  for(const l of lines){ if(!l.trim()) continue; try{ const j = JSON.parse(l); if(j.call && j.call.id) byId.set(j.call.id, j.call); }catch(e){} }
+  return [...byId.values()];
+}
+async function record(env, key, op, call){
+  await fs.mkdir(path.dirname(journal(env, key)), {recursive:true});
+  await fs.appendFile(journal(env, key), JSON.stringify({t:new Date().toISOString(), op, call}) + '\n');
+}
 async function save(env, key, calls){
   await fs.mkdir(dir(env), {recursive:true});
   const tmp = file(env, key) + '.tmp';
   await fs.writeFile(tmp, JSON.stringify(calls));
+  const fh = await fs.open(tmp, 'r+'); await fh.sync(); await fh.close();
   await fs.rename(tmp, file(env, key));
+  const day = new Date().toISOString().slice(0, 10), snap = snapshot(env, key, day);
+  try{ await fs.access(snap); }catch(e){ await fs.mkdir(path.dirname(snap), {recursive:true}); await fs.writeFile(snap, JSON.stringify(calls)); }
+}
+const live = calls => calls.filter(c => !c.deleted);
+async function storageReport(env){
+  let volume = false;
+  try{ const m = await fs.readFile('/proc/mounts', 'utf8'); volume = m.split('\n').some(l => l.split(' ')[1] === path.resolve(dir(env))); }catch(e){}
+  const out = {volume, calls:{}, snapshots:0};
+  for(const k of ['dan', 'rj']){ try{ out.calls[USERS[k]] = live(await load(env, k)).length; }catch(e){ out.calls[USERS[k]] = 'unreadable'; } }
+  try{ out.snapshots = (await fs.readdir(path.join(dir(env), 'snapshots'))).length; }catch(e){}
+  return out;
 }
 const str = (v, n) => String(v == null ? '' : v).slice(0, n);
 function cleanCall(c, who){
@@ -221,7 +264,7 @@ export async function handleCalls(req, env, raw, ip){
   const url = new URL(req.url), c = cors(req.headers.get('Origin') || '', env);
   const json = (o, s) => new Response(JSON.stringify(o), {status:s || 200, headers:{...c.headers, 'Content-Type':'application/json'}});
   if(req.method === 'OPTIONS') return new Response(null, {status:204, headers:c.headers});
-  if(url.pathname === '/calls/health') return json({ok:true, signIn:configured(env), keepsData:!!env.DATA_DIR, xai:!!env.XAI_API_KEY});
+  if(url.pathname === '/calls/health') return json({ok:true, signIn:configured(env), keepsData:!!env.DATA_DIR, xai:!!env.XAI_API_KEY, storage:await storageReport(env)});
   if(req.method !== 'POST') return json({error:'POST only'}, 405);
   if(!c.ok) return json({error:'Origin not allowed'}, 403);
   if(!configured(env)) return json({error:'Sign-in is not set up on the server yet.'}, 503);
@@ -248,18 +291,27 @@ export async function handleCalls(req, env, raw, ip){
     const who = verify(env, body.token);
     if(!who) return json({error:'Please sign in again.'}, 401);
     if(url.pathname === '/calls/list'){
-      if(who === 'bobby') return json({team:{Dan:await load(env, 'dan'), RJ:await load(env, 'rj')}});
-      return json({calls:await load(env, who)});
+      if(who === 'bobby') return json({team:{Dan:live(await load(env, 'dan')), RJ:live(await load(env, 'rj'))}});
+      const all = await load(env, who);
+      return json({calls:live(all), deleted:all.filter(c => c.deleted).map(c => c.id)});
+    }
+    if(url.pathname === '/calls/export'){   // everything, deleted calls included, for a download
+      const keys = who === 'bobby' ? ['dan', 'rj'] : [who], out = {exported:new Date().toISOString()};
+      for(const k of keys) out[USERS[k]] = await load(env, k);
+      return json(out);
     }
     if(url.pathname === '/calls/save' || url.pathname === '/calls/delete'){
       if(who === 'bobby') return json({error:'Bobby\'s account is view only.'}, 403);
       const out = await locked(async () => {
         let calls = await load(env, who);
-        if(url.pathname === '/calls/delete') calls = calls.filter(x => x.id !== str(body.id, 40));
+        if(url.pathname === '/calls/delete'){   // marks the call deleted; it is never removed
+          const i = calls.findIndex(x => x.id === str(body.id, 40));
+          if(i >= 0){ calls[i] = {...calls[i], deleted:true, deletedAt:new Date().toISOString()}; await record(env, who, 'delete', calls[i]); }
+        }
         else { const call = cleanCall(body.call || {}, USERS[who]); if(!call.id || !call.shop) return null;
-          const i = calls.findIndex(x => x.id === call.id); if(i >= 0) calls[i] = call; else calls.push(call);
-          if(calls.length > 3000) calls = calls.slice(-3000); }
-        await save(env, who, calls); return calls;
+          await record(env, who, 'save', call);
+          const i = calls.findIndex(x => x.id === call.id); if(i >= 0) calls[i] = call; else calls.push(call); }
+        await save(env, who, calls); return live(calls);
       });
       return out ? json({ok:true, count:out.length}) : json({error:'That call was missing its id or shop.'}, 400);
     }
