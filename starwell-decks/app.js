@@ -36,7 +36,7 @@ const FOCUS = ['A friendly hello and a real question about his day, before anyth
 const DRILL = ['Say your hello and "How\'s your day going so far?" ten times out loud, smiling. Then practice answering three different replies.', 'Read the notice and the question back to back for three of your shops.', 'Say the 15-second line for your lead gift five times, then once without looking.', 'Say "we\'re new, so we do a few of these free" five times, then stay silent for three seconds.', 'Say the ask ten times: "Could I show you in 15 minutes?" Then wait three seconds.'];
 
 /* ---------------- sign-in, storage, server ---------------- */
-let auth = null, calls = [], team = null, loaded = false, loadErr = '', guest = 'Dan';
+let auth = null, calls = [], team = null, loaded = false, loadErr = '', guest = 'Dan', lastLoad = 0;
 try{ auth = JSON.parse(localStorage.getItem('sw_auth') || 'null'); guest = localStorage.getItem('sw_guest') || 'Dan'; }catch(e){}
 const user = () => auth ? auth.user : '';
 const cacheKey = () => 'sw_calls2_' + user();
@@ -45,6 +45,23 @@ const go = h => { if(location.hash !== h) location.hash = h; };
 const loadingHTML = `<div class="panel pad stack" aria-busy="true"><span class="sr">Loading</span><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;
 const readCache = () => { try{ return JSON.parse(localStorage.getItem(cacheKey()) || '[]'); }catch(e){ return []; } };
 const writeCache = () => { try{ localStorage.setItem(cacheKey(), JSON.stringify(calls)); }catch(e){} };
+/* Outbox: every call is written here before it is sent, and stays until the server confirms it.
+   A dropped connection, a sleeping phone or an expired sign-in can no longer lose a call. */
+const obKey = () => 'sw_outbox_' + user();
+const readOutbox = () => { try{ return JSON.parse(localStorage.getItem(obKey()) || '[]'); }catch(e){ return []; } };
+const writeOutbox = a => { try{ if(a.length) localStorage.setItem(obKey(), JSON.stringify(a)); else localStorage.removeItem(obKey()); }catch(e){} };
+const toOutbox = call => { const a = readOutbox().filter(x => x.id !== call.id); a.push(call); writeOutbox(a); };
+const offOutbox = id => writeOutbox(readOutbox().filter(x => x.id !== id));
+let flushing = false;
+async function flushOutbox(){
+  if(flushing || !auth || user() === 'Bobby') return 0;
+  const a = readOutbox(); if(!a.length) return 0;
+  flushing = true; let sent = 0;
+  for(const call of a){ try{ await api('/calls/save', {call:toServer(call)}); offOutbox(call.id); sent++; }catch(e){ if(!auth) break; } }
+  flushing = false;
+  if(sent){ dirty = true; toast(sent === 1 ? 'A call saved on this device has now uploaded.' : sent + ' calls saved on this device have now uploaded.'); if(mounted === 'queue') queueView(); }
+  return sent;
+}
 if(auth && user() !== 'Bobby') calls = readCache();
 async function api(path, body){
   const r = await fetch(SERVER + path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.assign({token:auth && auth.token}, body || {}))});
@@ -57,10 +74,12 @@ function signOut(){ auth = null; calls = []; team = null; loaded = false; try{ l
 async function ensure(){
   if(loaded || !auth) return;
   try{ const r = await api('/calls/list');
-    if(r.team) team = r.team; else { const local = calls.filter(c => c._u); calls = (r.calls || []).map(fromServer); local.forEach(c => { const i = calls.findIndex(x => x.id === c.id); if(i >= 0) calls[i] = c; else calls.push(c); }); writeCache(); local.forEach(c => push(c)); }
+    if(r.team) team = r.team; else { const local = calls.filter(c => c._u); calls = (r.calls || []).map(fromServer); local.forEach(c => { const i = calls.findIndex(x => x.id === c.id); if(i >= 0) calls[i] = c; else calls.push(c); }); writeCache(); local.forEach(c => push(c));
+      readOutbox().forEach(c => { if(!calls.some(x => x.id === c.id)) calls.push(c); }); }
     loadErr = ''; }
   catch(e){ loadErr = e.message; }
-  loaded = true;
+  loaded = true; lastLoad = Date.now();
+  setTimeout(flushOutbox, 300);
 }
 /* our call shape <-> the server's stored shape */
 const toServer = c => ({id:c.id, shop:c.shop, shopName:c.shopName, at:c.at, outcome:c.outcome, reached:c.stage || 0, objection:c.turn || '', answers:{kind:c.kind, notes:c.notes || '', line:c.line || '', quote:c.quote || '', email:c.email || '', time:c.time || '', contact:c.contact || '', opener:c.opener || ''},
@@ -387,6 +406,18 @@ const dKey = () => 'sw_drafts_' + (user() || 'guest');
 let drafts = {}; try{ drafts = JSON.parse(localStorage.getItem(dKey()) || '{}'); }catch(e){}
 const draft = id => drafts[id] || (drafts[id] = {stage:0, turn:0, response:'', email:'', cbDate:'', cbTime:'', contact:'', outcome:'', nextAction:'', date:'', time:'', note:'', quote:'', reached:0, turnOn:'', prep:''});
 const keep = () => { try{ localStorage.setItem(dKey(), JSON.stringify(drafts)); }catch(e){} };
+/* A draft with an outcome or words in it is a call that was made but not saved yet. */
+const unsaved = d => !!d && !!(d.outcome || (d.note || '').trim() || (d.quote || '').trim() || (d.contact || '').trim());
+/* Drafts typed while signed out sit under "guest". After sign-in, move the ones for this caller's companies to their account. */
+function adoptGuestDrafts(){
+  if(!auth || user() === 'Bobby') return;
+  let g = {}; try{ g = JSON.parse(localStorage.getItem('sw_drafts_guest') || '{}'); }catch(e){ return; }
+  let moved = 0;
+  for(const id of Object.keys(g)){ const c = byId(id); if(!c || !unsaved(g[id]) || (c.caller && c.caller !== user())) continue;
+    if(!unsaved(drafts[id])){ drafts[id] = g[id]; moved++; } delete g[id]; }
+  if(moved){ keep(); try{ localStorage.setItem('sw_drafts_guest', JSON.stringify(g)); }catch(e){} }
+}
+const pendingDrafts = () => Object.keys(drafts).filter(id => unsaved(drafts[id]) && byId(id) && !readOutbox().some(x => x.shop === id && x.id === drafts[id].callId));
 const scope = () => myShops();
 /* Shops from the newest research batch carry a "New" badge, so callers know they have not been called before. */
 const isNew = c => !!(c && c.added) && c.added === (window.STARWELL_DECKS || {}).newBatch;
@@ -621,6 +652,8 @@ function queueView(){
   app.className = ''; app.innerHTML = `
     ${!auth ? `<p class="notice page-notice">${pi('info')}<span>You're looking around as <b>${esc(guest)}</b>. <a href="#/signin">Sign in</a> to save calls.</span></p>` : ''}
     ${loadErr ? `<p class="notice warn page-notice" role="status">${pi('warning')}<span>Your saved calls could not be loaded, so statuses below may be out of date. ${esc(loadErr)} <button class="text-button" id="retry">Try again</button></span></p>` : ''}
+    ${!bob && auth && pendingDrafts().length ? `<div class="notice warn page-notice unsaved-note" role="status">${pi('warning')}<span><b>${pendingDrafts().length === 1 ? '1 call on this device is not saved yet.' : pendingDrafts().length + ' calls on this device are not saved yet.'}</b> Open each one, check it, and press Save call. ${pendingDrafts().map(id => `<a href="#/w/${id}/wrap">${esc(byId(id).said)}</a>`).join(' · ')}</span></div>` : ''}
+    ${!bob && auth && readOutbox().length ? `<p class="notice page-notice" role="status">${pi('arrows-clockwise')}<span>${readOutbox().length === 1 ? '1 call is' : readOutbox().length + ' calls are'} saved on this device and waiting to upload. <button class="text-button" id="flush">Upload now</button></span></p>` : ''}
     <main class="queue-panel" id="main-content" tabindex="-1"><div class="queue-heading"><div><p class="eyebrow">${bob ? 'TEAM QUEUE' : 'YOUR CALLING QUEUE'}</p><h1>${bob ? 'All companies' : 'Your companies'}</h1></div>
       ${resume ? `<a class="button primary" href="#/w/${resume.id}/prepare">${items.some(i => i.k !== 'to-call' || i.s.icon !== 'circle') ? 'Next company' : 'Start calling'}${pi('caret-right')}</a>` : ''}</div>
     <div class="queue-tools"><nav class="queue-filters" aria-label="Filter companies">${filters.map(f => `<button class="${qFilter === f[0] ? 'active' : ''}" aria-pressed="${qFilter === f[0]}" data-f="${f[0]}">${f[1]}<span>${count(f[0])}</span></button>`).join('')}</nav>
@@ -633,6 +666,7 @@ function queueView(){
   $('#qs').oninput = e => { qSearch = e.target.value; const p = e.target.selectionStart; queueView(); const i = $('#qs'); i.focus(); i.setSelectionRange(p, p); };
   const clr = $('#clr'); if(clr) clr.onclick = () => { qSearch = ''; qFilter = 'all'; queueView(); };
   const rt = $('#retry'); if(rt) rt.onclick = () => { loaded = false; render(); };
+  const fl = $('#flush'); if(fl) fl.onclick = async () => { fl.disabled = true; const n = await flushOutbox(); if(!n){ toast('Still no connection to the server. The calls stay saved on this device.'); queueView(); } };
 }
 
 /* ---------- workspace ---------- */
@@ -958,13 +992,17 @@ function workspaceView(p){
         stage:talk ? (+($('#w-reached') || {}).value || d.reached || 1) : 0, turn:talk ? (($('#w-turn') || {}).value || '') : '', notes:d.note || '', quote:talk ? d.quote || '' : '', email:o === 'info' || o === 'office' ? (d.email || '').trim() : '', time:needDate ? (d.time || d.cbTime || '') : '', contact:d.contact || '', opener:shopScript(c) ? opener(c).slice(0, 2) : '',
         transcript:d.tx && d.tx.turns && d.tx.turns.length ? {turns:d.tx.turns, callerSp:d.tx.callerSp || 0, duration:d.tx.duration || 0} : undefined,
         next:follow && (d.nextAction || date) ? {action:(d.nextAction || (o === 'office' ? 'Call back' : 'Follow up')) + (needDate && (d.time || d.cbTime) ? ' at ' + (d.time || d.cbTime) : ''), date:date || ''} : {}};
-      keep(); saving = true; $('#w-status').textContent = 'Saving…'; $$('.wrap-actions button').forEach(b => b.disabled = true);
-      try{ await api('/calls/save', {call:toServer(call)}); }
-      catch(e){ saving = false; $$('.wrap-actions button').forEach(b => b.disabled = false); $('#w-status').textContent = 'Not saved. Your draft is still here.'; return fail('The call could not be saved: ' + e.message + ' Nothing was lost. Try again.'); }
+      keep(); toOutbox(call); saving = true; $('#w-status').textContent = 'Saving…'; $$('.wrap-actions button').forEach(b => b.disabled = true);
+      let onDevice = false;
+      try{ await api('/calls/save', {call:toServer(call)}); offOutbox(call.id); }
+      catch(e){ saving = false;
+        if(/missing its id|view only|not on your list/i.test(e.message)){ offOutbox(call.id); $$('.wrap-actions button').forEach(b => b.disabled = false); const st = $('#w-status'); if(st) st.textContent = 'Not saved. Your draft is still here.'; return fail('The call could not be saved: ' + e.message); }
+        onDevice = true; if(!auth) return; }
       saving = false; const idx = calls.findIndex(x => x.id === call.id); if(idx >= 0) calls[idx] = call; else calls.push(call); writeCache();
       const kept = Object.assign({}, d); drafts[c.id] = undefined; delete drafts[c.id]; draft(c.id).prep = kept.prep; keep(); dirty = true;
       const nx = next ? queue().filter(x => x.id !== c.id)[0] : null;
-      toast('Call logged for ' + c.said + ': ' + outLabel(call) + '.', async () => {
+      toast(onDevice ? 'Call saved on this device. The connection dropped, so it will upload by itself as soon as it is back.' : 'Call logged for ' + c.said + ': ' + outLabel(call) + '.', async () => {
+        offOutbox(call.id);
         try{ await api('/calls/delete', {id:call.id}); }catch(e){ toast('Undo failed: ' + e.message + ' The call is still saved.'); return; }
         calls = calls.filter(x => x.id !== call.id); writeCache(); drafts[c.id] = kept; keep(); dirty = true; toastState = {msg:'Call log for ' + c.said + ' undone. Your draft is back.'}; if(location.hash === '#/w/' + c.id + '/wrap') render(); else go('#/w/' + c.id + '/wrap'); });
       if(next) go(nx ? '#/w/' + nx.id + '/prepare' : '#/queue'); else go('#/w/' + c.id + '/prepare');
@@ -979,7 +1017,7 @@ async function render(){
   const base = li >= 0 ? raw.slice(0, li) : raw, logId = li >= 0 ? raw.slice(li + 5) : '', p = base.split('/');
   $$('.sheetwrap').forEach(x => x.remove());
   if(p[0] === 'signin'){ mounted = 'signin'; app.className = 'page'; signinView(); return; }
-  if(auth && !loaded){ shell(p[0] === 'w' ? '' : p[0]); app.className = 'page'; app.innerHTML = loadingHTML; await ensure(); try{ drafts = JSON.parse(localStorage.getItem(dKey()) || '{}'); }catch(e){} dirty = true; mounted = ''; }
+  if(auth && !loaded){ shell(p[0] === 'w' ? '' : p[0]); app.className = 'page'; app.innerHTML = loadingHTML; await ensure(); try{ drafts = JSON.parse(localStorage.getItem(dKey()) || '{}'); }catch(e){} adoptGuestDrafts(); dirty = true; mounted = ''; }
   if(p[0] === 'w') workspaceView(p);
   else if(p[0] === 'systems'){ app.className = 'page'; systemsView(p); }
   else if(p[0] === 'progress'){ app.className = 'page'; if(mounted !== 'progress' || dirty || !logId){ progressView(p); dirty = false; } }
@@ -1002,3 +1040,13 @@ document.addEventListener('keydown', e => {
 window.addEventListener('hashchange', render);
 render();
 })();
+
+/* Retry the outbox when the connection comes back, every minute, and when the tab is opened again.
+   Returning to the tab also reloads calls, so a call logged on another device shows up. */
+window.addEventListener('online', () => flushOutbox());
+setInterval(() => { if(document.visibilityState === 'visible') flushOutbox(); }, 60000);
+document.addEventListener('visibilitychange', () => {
+  if(document.visibilityState !== 'visible' || !auth) return;
+  flushOutbox();
+  if(loaded && Date.now() - lastLoad > 120000 && ['queue', 'progress'].includes(mounted)){ loaded = false; render(); }
+});
