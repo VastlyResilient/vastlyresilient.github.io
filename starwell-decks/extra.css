@@ -259,3 +259,9 @@ h1 .quick-badge{font-size:13.5px;vertical-align:.3em}
 @media (max-width:760px){.pv-toggle{margin-right:6px}.pv-toggle button{min-width:30px;padding:0 6px}.pv1-body{padding-left:14px}.pv1-row summary{grid-template-columns:26px minmax(0,1fr) 18px}.pv1-row summary .pv-chip{display:none}}
 .pv-toggle.pv-inline{display:none}
 @media (max-width:760px){.pv-toggle.pv-head{display:none}.pv-toggle.pv-inline{display:inline-flex;margin:0 0 12px}.pv-inline button{min-height:40px;min-width:44px}}
+.pdf-btn{display:inline-flex;align-items:center;gap:5px;margin-left:8px;min-height:30px;padding:0 11px;border:1.5px solid #111;border-radius:6px;background:#fff;color:#111;font-size:12.5px;font-weight:700;letter-spacing:.03em;cursor:pointer;vertical-align:middle}
+.pdf-btn svg{width:14px;height:14px}
+.pdf-btn:hover{background:#111;color:#fff}
+.pdf-btn:focus-visible{outline:none;box-shadow:var(--focus)}
+.pdf-btn:disabled{opacity:.6;cursor:progress}
+.brief-card h3 .pdf-btn .icon,.brief-card.pain h3 .pdf-btn .icon{color:currentColor;fill:currentColor;width:14px;height:14px}

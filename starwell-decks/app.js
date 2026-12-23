@@ -769,7 +769,7 @@ function painInfo(f, c){
   let short = '', say = '', check = '', m;
   if(f.s === 'phone' && /number/.test(l) && new Set(nums).size >= 2){ const k = new Set(nums).size;
     short = (NUMW[k] || k) + ' different phone numbers online'; say = 'Customers see ' + (NUMW[k] || k).toLowerCase() + ' different phone numbers for you, depending on where they look.'; check = 'Search the shop on Google and Yelp, then open the website. Compare the numbers.'; }
-  else if((m = t.match(/(\d+(?:\.\d+)?)\s*seconds?/i)) && /pagespeed|speed|load|show/i.test(t) && f.s === 'site'){ const sec = Math.round(+m[1]);
+  else if((m = t.match(/main content (?:shows )?(?:after |at )?(\d+(?:\.\d+)?)\s*s/i) || t.match(/(\d+(?:\.\d+)?)\s*(?:seconds?|s\b)/i)) && /pagespeed|speed|load|show|slow/i.test(t) && f.s === 'site'){ const sec = Math.round(+m[1]);
     short = 'Website takes ' + sec + ' seconds on a phone'; say = 'On a phone, your website takes about ' + sec + ' seconds to show anything.'; check = 'Open ' + site + ' on a phone and count.'; }
   else if(/^no website|couldn.t find a website|no website/i.test(t)){ short = 'No website'; say = "When I looked you up, I couldn't find a website for you, just the Google listing."; check = 'Search the shop name on a phone.'; }
   else if((m = t.match(/search for "([^"]+)" shows (\d+) other shops? before his \(he is #(\d+)\)/i))){ short = '#' + m[3] + ' on Google Maps for "' + m[1] + '"'; say = 'When someone searches "' + m[1] + '", ' + m[2] + ' other shop' + (m[2] === '1' ? ' shows' : 's show') + ' up before you.'; check = 'Search "' + m[1] + '" on a phone.'; }
@@ -789,9 +789,9 @@ function painItems(c){
 }
 function painLayout(c, R, seen, shotsHTML){
   const v = painView(), P = painItems(c), n = c.n || {};
-  if(!P.length) return `<section class="brief-card pain wide"><h3>${pi('warning')}Pain points<span class="tag ok">${esc(seen)}</span></h3><p>Ask how things work today, and let them tell you.</p></section>`;
+  if(!P.length) return `<section class="brief-card pain wide"><h3>${pi('warning')}Pain points<span class="tag ok">${esc(seen)}</span>${pdfBtn(c)}</h3><p>Ask how things work today, and let them tell you.</p></section>`;
   const chip = k => `<span class="pv-chip">${pi((AREA[k] || AREA.found)[1])}${esc((AREA[k] || AREA.found)[0])}</span>`;
-  const head = (label) => `<h3>${pi('warning')}Pain points<span class="pv-style">${label}</span><span class="tag ok">${esc(seen)}</span></h3>${pvToggle('pv-inline')}`;
+  const head = (label) => `<h3>${pi('warning')}Pain points<span class="pv-style">${label}</span><span class="tag ok">${esc(seen)}</span>${pdfBtn(c)}</h3>${pvToggle('pv-inline')}`;
   const kind = n.notice ? `<p class="pv-kind">${pi('check-circle')}<span><b>Something kind to say:</b> ${esc(n.notice)}</span></p>` : '';
   if(v === 2) return `<section class="brief-card pain wide pv pv2">${head('Say it, show it, fix it')}${shotsHTML}
     <p class="field-help">One card per problem, in the order to bring it up. Read the blue line out loud, use the proof if he pushes back, then offer the fix.</p>
@@ -823,6 +823,81 @@ function painLayout(c, R, seen, shotsHTML){
     <div class="pv1-list">${P.map((x, i) => `<details class="pv1-row" ${i === 0 ? 'open' : ''}><summary><span class="pv-num">${i + 1}</span>${chip(x.s)}<span class="pv1-short">${esc(x.short)}</span>${pi('caret-down')}</summary>
       <div class="pv1-body"><div><p class="pv-lab">What we saw</p><p>${esc(x.see)}${isUrl(x.u) ? ` <a class="src" href="${esc(String(x.u).split(' ')[0])}" target="_blank" rel="noopener">Source</a>` : ''}</p></div>${x.check ? `<div><p class="pv-lab">He can check</p><p>${esc(x.check)}</p></div>` : ''}${x.fix ? `<div><p class="pv-lab">Free fix to offer</p><p>${esc(x.fix)}</p></div>` : ''}</div></details>`).join('')}</div>${kind}</section>`;
 }
+/* ---------- One shop's pain points as a plain black-and-white PDF ---------- */
+let jsPdfP = null;
+const loadJsPdf = () => jsPdfP || (jsPdfP = new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'vendor/jspdf.umd.min.js'; sc.onload = () => ok(window.jspdf.jsPDF); sc.onerror = () => { jsPdfP = null; no(new Error('The PDF maker did not load.')); }; document.head.appendChild(sc); }));
+const pdfText = t => String(t == null ? '' : t).replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u2026/g, '...').replace(/[\u2013\u2014]/g, '-').replace(/\u00A0/g, ' ').replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u00FF]/g, '');
+async function shopPDF(c, win){
+  const JsPDF = await loadJsPdf();
+  if(!RAW && rawState !== 'error'){ await loadRaw(); for(let i = 0; i < 40 && rawState === 'loading'; i++) await new Promise(r => setTimeout(r, 150)); }
+  const R = (RAW && RAW[c.id]) || {}, n = c.n || {}, P = c.basic ? [] : painItems(c), sn = shopNotes(c), rel = relationship(c);
+  const doc = new JsPDF({unit:'pt', format:'letter'}), M = 56, W = 612 - M * 2, BOTTOM = 792 - 60;
+  let y = M;
+  const room = h => { if(y + h > BOTTOM){ doc.addPage(); y = M; } };
+  const text = (t, o = {}) => { t = pdfText(t); if(!t) return; const size = o.size || 10.5, ind = o.indent || 0, lh = size * (o.lh || 1.42);
+    doc.setFont('helvetica', o.bold ? 'bold' : o.italic ? 'italic' : 'normal'); doc.setFontSize(size); doc.setTextColor(o.grey ? 90 : 0);
+    const lines = doc.splitTextToSize(t, W - ind); lines.forEach(l => { room(lh); doc.text(l, M + ind, y + size); y += lh; }); y += o.after == null ? 2 : o.after; };
+  const label = t => { room(40); y += 6; text(t.toUpperCase(), {size:8.5, bold:true, after:3, lh:1.3}); };
+  const section = t => { room(60); y += 14; doc.setDrawColor(0); doc.setLineWidth(0.8); doc.line(M, y, M + W, y); y += 10; text(t.toUpperCase(), {size:10, bold:true, after:6}); };
+  const field = (k, v) => { if(v == null || v === '' || v === false && k !== 'Tap-to-call on the first phone screen') return; text(k + ': ' + v, {indent:14, after:1}); };
+  const day = nice(new Date().toISOString().slice(0, 10)), checked = n.checked ? nice(n.checked) : (R.checked ? nice(R.checked) : '');
+  // header
+  text(c.name, {size:20, bold:true, after:4, lh:1.2});
+  text([c.town, 'Ask for ' + c.ask, c.phone].filter(Boolean).join('  |  '), {size:10.5, after:2});
+  text('Research checked ' + (checked || 'recently') + '. Last call: ' + rel.text + (rel.sub ? ' ' + rel.sub : ''), {size:9.5, grey:true, after:0});
+  if(c.basic){
+    section('What we know');
+    text('The owner, the phone number and the Google reviews are verified. The full look at the website, phones and Google listing comes next.', {});
+    text('Open with questions: how new customers find him, and what happens to calls while he is on a job. Let him name what gets in the way, then offer a free look at that one thing.', {});
+  } else if(P.length){
+    section('Say this first');
+    text('"' + P[0].say + '"', {size:12.5, bold:true, after:2});
+    section('Pain points, most costly first');
+    P.forEach((x, i) => { room(70); y += i ? 10 : 0;
+      text((i + 1) + '.  ' + x.short.replace(/[.\u2026]+$/, ''), {size:12.5, bold:true, after:4});
+      text('What we saw', {size:8.5, bold:true, indent:18, after:1}); text(x.see, {indent:18, after:5});
+      if(x.why){ text('Why it matters', {size:8.5, bold:true, indent:18, after:1}); text(x.why, {indent:18, after:5}); }
+      if(x.check){ text('He can check it himself', {size:8.5, bold:true, indent:18, after:1}); text(x.check, {indent:18, after:5}); }
+      if(x.fix){ text('Free fix to offer', {size:8.5, bold:true, indent:18, after:1}); text(x.fix, {indent:18, after:5}); }
+      if(isUrl(x.u)){ const u = String(x.u).split(' ')[0]; text('Source: ' + (u.length > 95 ? u.slice(0, 92) + '...' : u), {size:8.5, grey:true, indent:18, after:2}); }
+    });
+  }
+  // the details from the research
+  const w = R.website || {}, ph = R.phone || {}, gp = R.google_profile || {}, maps = (R.maps_rank || []).filter(m => m.position != null && m.position !== ''), ai = (R.ai_answers || []).filter(a => a.named != null);
+  const fs = w.first_screen || {}, yn = v => v === true ? 'Yes' : v === false ? 'No' : '';
+  const hasDetails = w.url || ph.google || ph.site || gp.rating || maps.length || ai.length;
+  if(hasDetails){
+    section('The details');
+    if(w.url || w.pagespeed_mobile){ label('Website');
+      field('Address', w.url); if(w.pagespeed_mobile != null) field('Speed on a phone', w.pagespeed_mobile + ' out of 100' + (w.lcp_seconds ? ', main content shows after ' + w.lcp_seconds + ' seconds' : ''));
+      field('Tap-to-call on the first phone screen', yn(fs.tap_to_call)); field('Phone number on the first screen', yn(fs.phone_visible)); field('Book or request button', yn(fs.book_button)); field('Online booking', w.booking);
+      (w.problems || []).filter(q => q && q.finding && !P.some(x => x.see === q.finding)).slice(0, 4).forEach(q => text('- ' + q.finding, {indent:14, after:1})); }
+    if(ph.google || ph.site || ph.facebook){ label('Phone numbers');
+      field('On Google', ph.google); field('On the website', ph.site); field('On Facebook', ph.facebook); field('The number we dial', c.phone);
+      if(ph.match === false) text('The numbers do not all match.', {indent:14, after:1}); }
+    if(gp.rating || gp.reviews){ label('Google listing');
+      field('Rating', gp.rating ? gp.rating + ' stars from ' + (gp.reviews || 0) + ' reviews' : ''); field('Newest review', gp.newest_review); field('Owner replies', gp.owner_replies); field('Category', gp.category); field('Address shown', gp.address_shown); }
+    if(maps.length){ label('Google Maps searches'); maps.forEach(m => field('"' + m.query + '"', /^\d+$/.test(String(m.position)) ? 'number ' + m.position : m.position)); }
+    if(ai.length){ label('AI answers'); ai.forEach(a => field(a.tool, (a.named ? 'named the shop' : 'did not name the shop') + (a.question ? ' for "' + a.question + '"' : ''))); }
+    const reach = (R.call_complaints || []).map(q => q.quote).filter(Boolean).slice(0, 3);
+    if(reach.length){ label('Customers on reaching them'); reach.forEach(q => text('"' + q + '"', {indent:14, italic:true, after:3})); }
+  }
+  const goods = (n.strengths || c.facts || []).slice(0, 3).map(x => x && typeof x === 'object' ? x.point : x).filter(Boolean);
+  if(goods.length || n.notice){ section('Doing well'); goods.forEach(g => text('- ' + g, {indent:6, after:2}));
+    if(n.notice){ label('Something kind to say'); text(n.notice, {}); } }
+  if(sn.dns.length){ section('Do not say'); sn.dns.forEach(d => text('- ' + d, {indent:6, after:2})); }
+  // footer
+  const pages = doc.getNumberOfPages();
+  for(let i = 1; i <= pages; i++){ doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(90);
+    doc.text(pdfText('StarWell  |  ' + c.name + '  |  prepared ' + day + (user() ? ' for ' + user() : '')), M, 792 - 30);
+    doc.text('Page ' + i + ' of ' + pages, M + W, 792 - 30, {align:'right'}); }
+  const name = pdfText(c.name).replace(/[\\/:*?"<>|]+/g, '') + ' - pain points.pdf';
+  doc.setProperties({title:pdfText(c.name + ' - pain points')});
+  const url = URL.createObjectURL(doc.output('blob'));
+  if(win && !win.closed){ win.location.href = url; } else { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+}
+const pdfBtn = c => `<button class="pdf-btn" data-pdf="${esc(c.id)}" aria-label="Open the pain points for ${esc(c.said)} as a PDF">${pi('file-text-l')}PDF</button>`;
 function prepareHTML(c){
   const R = RAW && RAW[c.id], n = c.n, rd = ready(c), rel = relationship(c), sc = script(c), g = O.gifts[c.lead], d = draft(c.id);
   const lead = R ? proofOf(R, c.lead) : [], gp = (R && R.google_profile) || {}, w = (R && R.website) || {};
@@ -843,7 +918,7 @@ function prepareHTML(c){
     </dl>
     ${sn.tie.length ? `<p class="field-help">Local tie: ${sn.tie.map(esc).join(' ')}</p>` : ''}
     <div class="brief-grid">
-      ${c.basic ? `<section class="brief-card pain wide"><h3>${pi('info')}What we know<span class="tag ok">${esc(seen)}</span></h3>
+      ${c.basic ? `<section class="brief-card pain wide"><h3>${pi('info')}What we know<span class="tag ok">${esc(seen)}</span>${pdfBtn(c)}</h3>
         <ul><li>The owner, the phone number and the Google reviews are verified.</li><li>Open with questions: how new customers find him, and what happens to calls while he's on a job.</li><li>Let him name what gets in the way, then offer a free look at that one thing.</li></ul></section>` : painLayout(c, R, seen, shots.length ? `<div class="shots">${shots.map((x,i) => `<button class="shot" data-shot="${i}" aria-label="Open screenshot ${i + 1} of ${shots.length} for ${esc(c.said)}"><img src="${esc(x.f)}" alt="${esc(x.t)}" loading="lazy">${i === 0 ? `<span>${pi('magnifying-glass')}${shots.length} screenshot${shots.length === 1 ? '' : 's'}</span>` : ''}</button>`).join('')}</div>` : '')}
       <section class="brief-card good"><h3>${pi('check-circle')}Strengths<span class="tag ok">${esc(seen)}</span></h3>
         ${goods.length ? `<ul>${goods.map(x => `<li>${esc(pt(x))}</li>`).join('')}</ul>` : '<p>Ask what he is proudest of.</p>'}</section>
@@ -1010,6 +1085,8 @@ function workspaceView(p){
   $('#prv').onclick = () => go('#/w/' + list[i - 1].id + '/' + (mode === 'wrap' ? 'prepare' : mode));
   $('#nxt').onclick = () => go('#/w/' + list[i + 1].id + '/' + (mode === 'wrap' ? 'prepare' : mode));
   $$('[data-src]').forEach(b => b.onclick = () => sourcesDialog(c));
+  $$('[data-pdf]').forEach(b => b.onclick = async () => { const co = byId(b.dataset.pdf); if(!co) return; const win = window.open('', '_blank'); if(win) win.document.write('<p style="font:16px sans-serif;padding:24px">Making the PDF…</p>');
+    b.disabled = true; try{ await shopPDF(co, win); }catch(e){ if(win) win.close(); toast('Could not make the PDF: ' + e.message); } b.disabled = false; });
   $$('[data-pv]').forEach(b => b.onclick = () => { try{ localStorage.setItem(PV_KEY, b.dataset.pv); }catch(e){} const y = scrollY; mounted = ''; render(); requestAnimationFrame(() => scrollTo(0, y)); });
   $$('[data-pv3]').forEach(b => b.onclick = () => { $$('[data-pv3]').forEach(x => x.setAttribute('aria-selected', x === b)); $$('[data-pv3p]').forEach(x => x.hidden = x.dataset.pv3p !== b.dataset.pv3); });
   const bt = $('#bt'); if(bt) bt.onclick = () => { const open = $('#brief').classList.toggle('is-open'); bt.setAttribute('aria-expanded', open); };
