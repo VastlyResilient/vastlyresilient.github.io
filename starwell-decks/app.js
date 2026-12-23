@@ -827,7 +827,7 @@ function painLayout(c, R, seen, shotsHTML){
 let jsPdfP = null;
 const loadJsPdf = () => jsPdfP || (jsPdfP = new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'vendor/jspdf.umd.min.js'; sc.onload = () => ok(window.jspdf.jsPDF); sc.onerror = () => { jsPdfP = null; no(new Error('The PDF maker did not load.')); }; document.head.appendChild(sc); }));
 const pdfText = t => String(t == null ? '' : t).replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u2026/g, '...').replace(/[\u2013\u2014]/g, '-').replace(/\u00A0/g, ' ').replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u00FF]/g, '');
-async function shopPDF(c, win){
+async function shopPDF(c, win, kind){
   const JsPDF = await loadJsPdf();
   if(!RAW && rawState !== 'error'){ await loadRaw(); for(let i = 0; i < 40 && rawState === 'loading'; i++) await new Promise(r => setTimeout(r, 150)); }
   const R = (RAW && RAW[c.id]) || {}, n = c.n || {}, P = c.basic ? [] : painItems(c), sn = shopNotes(c), rel = relationship(c);
@@ -845,6 +845,41 @@ async function shopPDF(c, win){
   text(c.name, {size:20, bold:true, after:4, lh:1.2});
   text([c.town, 'Ask for ' + c.ask, c.phone].filter(Boolean).join('  |  '), {size:10.5, after:2});
   text('Research checked ' + (checked || 'recently') + '. Last call: ' + rel.text + (rel.sub ? ' ' + rel.sub : ''), {size:9.5, grey:true, after:0});
+  const sx = shopScript(c) || {}, fin = () => finishPDF(doc, c, win, kind, M, W, day);
+  if(kind === 'one'){
+    if(c.basic){ section('Open with questions'); text('Ask how new customers find him, and what happens to calls while he is on a job. Let him name what gets in the way, then offer a free look at that one thing.', {}); }
+    else if(P.length){ section('Say this first'); text('"' + P[0].say + '"', {size:12, bold:true});
+      section('The problems');
+      P.forEach((x, i) => { text((i + 1) + '.  ' + x.short.replace(/[.\u2026]+$/, ''), {size:11.5, bold:true, after:1}); text(x.see.length <= 220 ? x.see : firstSentence(x.see).replace(/\u2026$/, '...'), {indent:16, after:1}); if(x.fix) text('Fix: ' + x.fix, {indent:16, after:6}); }); }
+    const g1 = (n.strengths || c.facts || []).map(x => x && typeof x === 'object' ? x.point : x).filter(Boolean)[0];
+    if(g1){ section('Doing well'); text(g1, {}); }
+    if(sn.dns.length){ section('Do not say'); sn.dns.slice(0, 3).forEach(d => text('- ' + d, {indent:6, after:1})); }
+    return fin();
+  }
+  if(kind === 'sheet'){
+    const hello = (((sx.introduce || {}).v4_one_true_thing || {}).beat_0 || '').replace(/\[Me \/ Town\]/g, (user() || 'me') + ' from StarWell');
+    section('1. Open');
+    if(hello) text('"' + hello + '"', {after:4});
+    if(c.basic) text('"' + ((sx.ask || {}).say || 'How do new customers usually find you?') + '"', {bold:true});
+    else if(P.length) text('"' + P[0].say + '"', {bold:true, size:12});
+    if(!c.basic && P.length){ section('2. Talking points');
+      P.forEach((x, i) => { text((i + 1) + '.  ' + x.short.replace(/[.\u2026]+$/, ''), {size:11.5, bold:true, after:2});
+        if(i) text('Say: "' + x.say + '"', {indent:16, after:2});
+        if(x.check) text('He can check: ' + x.check, {indent:16, after:2});
+        if(x.fix) text('Offer: ' + x.fix, {indent:16, after:6}); }); }
+    const qs = [(sx.ask || {}).say].concat((sx.ask || {}).more || []).filter(Boolean);
+    if(qs.length){ section((c.basic ? '2' : '3') + '. Questions to ask'); qs.forEach(q => text('- "' + q + '"', {indent:6, after:2})); }
+    const pb = (sx.pushback || []).slice(0, 3);
+    if(pb.length){ section((c.basic ? '3' : '4') + '. If he pushes back'); pb.forEach(x => { text('He says: "' + x.they_say + '"', {bold:true, after:1}); text('You say: "' + tok(x.say, c) + '"', {indent:16, after:6}); }); }
+    if(n.notice){ label('Something kind to say'); text(n.notice, {}); }
+    if(sn.dns.length){ label('Do not say'); sn.dns.slice(0, 4).forEach(d => text('- ' + d, {indent:6, after:1})); }
+    section('Notes from the call');
+    text('Spoke with: ______________________________     Date: ______________', {after:10});
+    text('[  ] Owner     [  ] Office     [  ] Voicemail     [  ] No answer     [  ] Call back on: ____________', {after:12});
+    doc.setDrawColor(120); doc.setLineWidth(0.5);
+    for(let i = 0; i < 10; i++){ room(26); y += 22; doc.line(M, y, M + W, y); }
+    return fin();
+  }
   if(c.basic){
     section('What we know');
     text('The owner, the phone number and the Google reviews are verified. The full look at the website, phones and Google listing comes next.', {});
@@ -886,18 +921,22 @@ async function shopPDF(c, win){
   if(goods.length || n.notice){ section('Doing well'); goods.forEach(g => text('- ' + g, {indent:6, after:2}));
     if(n.notice){ label('Something kind to say'); text(n.notice, {}); } }
   if(sn.dns.length){ section('Do not say'); sn.dns.forEach(d => text('- ' + d, {indent:6, after:2})); }
-  // footer
+  return fin();
+}
+function finishPDF(doc, c, win, kind, M, W, day){
   const pages = doc.getNumberOfPages();
   for(let i = 1; i <= pages; i++){ doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(90);
     doc.text(pdfText('StarWell  |  ' + c.name + '  |  prepared ' + day + (user() ? ' for ' + user() : '')), M, 792 - 30);
     doc.text('Page ' + i + ' of ' + pages, M + W, 792 - 30, {align:'right'}); }
-  const name = pdfText(c.name).replace(/[\\/:*?"<>|]+/g, '') + ' - pain points.pdf';
-  doc.setProperties({title:pdfText(c.name + ' - pain points')});
+  const what = kind === 'one' ? 'one page' : kind === 'sheet' ? 'call sheet' : 'pain points';
+  const name = pdfText(c.name).replace(/[\\/:*?"<>|]+/g, '') + ' - ' + what + '.pdf';
+  doc.setProperties({title:pdfText(c.name + ' - ' + what)});
   const url = URL.createObjectURL(doc.output('blob'));
   if(win && !win.closed){ win.location.href = url; } else { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
   setTimeout(() => URL.revokeObjectURL(url), 120000);
 }
-const pdfBtn = c => `<button class="pdf-btn" data-pdf="${esc(c.id)}" aria-label="Open the pain points for ${esc(c.said)} as a PDF">${pi('file-text-l')}PDF</button>`;
+const PDF_KINDS = [['full','Full report','Every problem with the research details'], ['one','One page','Just the problems and fixes'], ['sheet','Call sheet','Talking points, questions and space for notes']];
+const pdfBtn = c => `<details class="pdf-menu"><summary class="pdf-btn" aria-label="PDF of ${esc(c.said)}">${pi('file-text-l')}PDF${pi('caret-down')}</summary><div class="pdf-list" role="menu">${PDF_KINDS.map(k => `<button role="menuitem" data-pdf="${esc(c.id)}" data-kind="${k[0]}"><b>${k[1]}</b><span>${k[2]}</span></button>`).join('')}</div></details>`;
 function prepareHTML(c){
   const R = RAW && RAW[c.id], n = c.n, rd = ready(c), rel = relationship(c), sc = script(c), g = O.gifts[c.lead], d = draft(c.id);
   const lead = R ? proofOf(R, c.lead) : [], gp = (R && R.google_profile) || {}, w = (R && R.website) || {};
@@ -1085,8 +1124,8 @@ function workspaceView(p){
   $('#prv').onclick = () => go('#/w/' + list[i - 1].id + '/' + (mode === 'wrap' ? 'prepare' : mode));
   $('#nxt').onclick = () => go('#/w/' + list[i + 1].id + '/' + (mode === 'wrap' ? 'prepare' : mode));
   $$('[data-src]').forEach(b => b.onclick = () => sourcesDialog(c));
-  $$('[data-pdf]').forEach(b => b.onclick = async () => { const co = byId(b.dataset.pdf); if(!co) return; const win = window.open('', '_blank'); if(win) win.document.write('<p style="font:16px sans-serif;padding:24px">Making the PDF…</p>');
-    b.disabled = true; try{ await shopPDF(co, win); }catch(e){ if(win) win.close(); toast('Could not make the PDF: ' + e.message); } b.disabled = false; });
+  $$('[data-pdf]').forEach(b => b.onclick = async () => { const co = byId(b.dataset.pdf); if(!co) return; const dm = b.closest('details'); if(dm) dm.open = false; const win = window.open('', '_blank'); if(win) win.document.write('<p style="font:16px sans-serif;padding:24px">Making the PDF…</p>');
+    b.disabled = true; try{ await shopPDF(co, win, b.dataset.kind || 'full'); }catch(e){ if(win) win.close(); toast('Could not make the PDF: ' + e.message); } b.disabled = false; });
   $$('[data-pv]').forEach(b => b.onclick = () => { try{ localStorage.setItem(PV_KEY, b.dataset.pv); }catch(e){} const y = scrollY; mounted = ''; render(); requestAnimationFrame(() => scrollTo(0, y)); });
   $$('[data-pv3]').forEach(b => b.onclick = () => { $$('[data-pv3]').forEach(x => x.setAttribute('aria-selected', x === b)); $$('[data-pv3p]').forEach(x => x.hidden = x.dataset.pv3p !== b.dataset.pv3); });
   const bt = $('#bt'); if(bt) bt.onclick = () => { const open = $('#brief').classList.toggle('is-open'); bt.setAttribute('aria-expanded', open); };
@@ -1257,3 +1296,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function download(name, text, type){ const u = URL.createObjectURL(new Blob([text], {type})), a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
+
+/* Close an open PDF menu when clicking anywhere else, or on Escape. */
+document.addEventListener('click', e => { $$('.pdf-menu[open]').forEach(m => { if(!m.contains(e.target)) m.open = false; }); });
+document.addEventListener('keydown', e => { if(e.key === 'Escape') $$('.pdf-menu[open]').forEach(m => { m.open = false; const s = m.querySelector('summary'); if(s) s.focus(); }); });

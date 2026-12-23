@@ -265,3 +265,13 @@ h1 .quick-badge{font-size:13.5px;vertical-align:.3em}
 .pdf-btn:focus-visible{outline:none;box-shadow:var(--focus)}
 .pdf-btn:disabled{opacity:.6;cursor:progress}
 .brief-card h3 .pdf-btn .icon,.brief-card.pain h3 .pdf-btn .icon{color:currentColor;fill:currentColor;width:14px;height:14px}
+.pdf-menu{position:relative;margin-left:8px;display:inline-block}
+.pdf-menu>summary{list-style:none;margin-left:0}
+.pdf-menu>summary::-webkit-details-marker{display:none}
+.brief-card h3 .pdf-menu summary .icon{color:currentColor;fill:currentColor;width:14px;height:14px}
+.pdf-menu[open]>summary{background:#111;color:#fff}
+.pdf-list{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:270px;padding:6px;background:#fff;border:1.5px solid #111;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.pdf-list button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:44px;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:#111;text-align:left;cursor:pointer;font:inherit}
+.pdf-list button:hover,.pdf-list button:focus-visible{background:#f0f0f0;outline:none}
+.pdf-list b{font-size:14px;font-weight:700}
+.pdf-list span{font-size:12.5px;font-weight:400;color:#444;letter-spacing:0}
