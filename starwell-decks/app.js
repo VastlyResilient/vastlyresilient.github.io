@@ -286,6 +286,42 @@ function methodView(){
       <section class="panel pad"><details class="d"><summary>Why it works${ic('chevron-right','sm')}</summary><div>${(M.evidence_base || []).map(x => `<p class="sm"><b>${esc(x.principle)}.</b> ${esc(mine(x.takeaway, c))} <span class="muted">${esc(x.source)}</span></p>`).join('')}</div></details></section></div></div>`;
   $$('[data-sys]').forEach(b => b.onclick = () => location.replace('#/systems/' + b.dataset.sys));
 }
+/* ---------- Read as a list: every shop's problems as one document, to read through or save as a PDF ---------- */
+let listFilter = 'all';
+function listView(){
+  shell('list'); mounted = 'list';
+  const bob = user() === 'Bobby', mine = scope().slice().sort((a, b) => (a.caller || '').localeCompare(b.caller || '') || a.name.localeCompare(b.name));
+  const F = [['all','All'], ['tocall','Not called yet'], ['new','New'], ['called','Called before']];
+  const pick = c => listFilter === 'tocall' ? !callsOf(c.id).length : listFilter === 'new' ? isNew(c) : listFilter === 'called' ? callsOf(c.id).length > 0 : true;
+  const rows = mine.filter(pick), day = nice(new Date().toISOString().slice(0, 10));
+  const one = c => { const P = c.basic ? [] : painItems(c), n = c.n || {}, rel = relationship(c), sn = shopNotes(c);
+    const goods = (n.strengths || c.facts || []).slice(0, 2).map(x => x && typeof x === 'object' ? x.point : x);
+    return `<article class="ls-shop" id="ls-${esc(c.id)}">
+      <header class="ls-head"><div><h2>${esc(c.name)}${isNew(c) ? ' <span class="new-badge">New</span>' : ''}</h2>
+        <p class="ls-meta">${esc(c.town)} · Ask for <b>${esc(c.ask)}</b> · <a href="tel:${esc(String(c.phone || '').replace(/\D/g, ''))}">${esc(c.phone || '')}</a>${bob && c.caller ? ' · ' + esc(c.caller) + '\'s' : ''}</p>
+        <p class="ls-meta">Last call: ${esc(rel.text)}${rel.sub ? ' ' + esc(rel.sub) : ''}</p></div>
+        <a class="button secondary ls-open" href="#/w/${esc(c.id)}/prepare">Open</a></header>
+      ${c.basic ? `<p class="ls-say"><b>Questions first.</b> Ask how new customers find him, and what happens to calls while he's on a job. Then offer a free look at whatever he names.</p>`
+        : P.length ? `<p class="ls-say"><b>Say first:</b> "${esc(P[0].say)}"</p>
+        <ol class="ls-pains">${P.map(x => `<li><p class="ls-t"><span class="ls-area">${esc((AREA[x.s] || AREA.found)[0])}</span>${esc(x.short.replace(/[.…]+$/, ''))}</p>
+          <p><b>What we saw:</b> ${esc(x.see)}</p>${x.check ? `<p><b>He can check:</b> ${esc(x.check)}</p>` : ''}${x.fix ? `<p><b>Free fix:</b> ${esc(x.fix)}</p>` : ''}</li>`).join('')}</ol>` : '<p class="ls-say">Ask how things work today, and let him tell you.</p>'}
+      ${goods.length ? `<p class="ls-good"><b>Doing well:</b> ${goods.map(esc).join(' ')}</p>` : ''}
+      ${n.notice ? `<p class="ls-good"><b>Something kind to say:</b> ${esc(n.notice)}</p>` : ''}
+      ${sn.dns.length ? `<p class="ls-dns"><b>Do not say:</b> ${sn.dns.map(esc).join(' ')}</p>` : ''}
+    </article>`; };
+  app.innerHTML = `<div class="ls-page"><div class="ls-bar no-print">
+      <div><p class="label">Read as a list</p><h1>${bob ? 'Every shop' : 'Your shops'}, problems and fixes</h1></div>
+      <div class="ls-tools"><div class="seg" role="group" aria-label="Show">${F.map(f => `<button aria-pressed="${listFilter === f[0]}" data-lf="${f[0]}">${f[1]} <small>${mine.filter(c => { const o = listFilter; listFilter = f[0]; const r = pick(c); listFilter = o; return r; }).length}</small></button>`).join('')}</div>
+      <button class="button primary" id="ls-print">${pi('printer')}Save as PDF or print</button></div></div>
+    <div class="ls-doc">
+      <header class="ls-cover"><p class="label">StarWell call list</p><h1>${esc(bob ? 'All callers' : user())}: ${rows.length} shop${rows.length === 1 ? '' : 's'}</h1><p>${esc(F.find(f => f[0] === listFilter)[1])} · ${esc(day)} · Research checked on the date shown in each shop's call screen.</p></header>
+      <nav class="ls-toc" aria-label="Shops in this list"><ol>${rows.map(c => `<li><a href="#/list" data-jump="ls-${esc(c.id)}">${esc(c.name)}</a> <span>${esc(c.town)}</span></li>`).join('')}</ol></nav>
+      ${rows.map(one).join('')}
+    </div></div>`;
+  $$('[data-lf]').forEach(b => b.onclick = () => { listFilter = b.dataset.lf; listView(); });
+  $$('[data-jump]').forEach(a => a.onclick = e => { e.preventDefault(); const t = document.getElementById(a.dataset.jump); if(t) t.scrollIntoView({block:'start'}); });
+  $('#ls-print').onclick = () => window.print();
+}
 function systemsView(parts){
   if(parts[1] === 'method' && (SC.call_method || {}).four_stage_architecture){ methodView(); return; }
   const key = S[parts[1]] && S[parts[1]].qa ? parts[1] : 'phone', s = S[key], g = O.gifts[key];
@@ -617,7 +653,7 @@ let toastState = null;
 function shell(active, ws){
   const bar = $('#bar');
   bar.className = 'app-header';
-  const modes = ws ? [['prepare','stack','Prepare'],['call','phone','Call'],['wrap','check','Wrap up']] : [['queue','list','Queue'],['systems','book-open','Systems'],['progress','chart-bar','Progress']];
+  const modes = ws ? [['prepare','stack','Prepare'],['call','phone','Call'],['wrap','check','Wrap up']] : [['queue','list','Queue'],['list','file-text-l','Read list'],['systems','book-open','Systems'],['progress','chart-bar','Progress']];
   bar.innerHTML = `<a class="brand" href="#/queue" aria-label="StarWell call queue"><img src="assets/starwell-wordmark.png" alt="StarWell" width="183" height="44"></a><span class="header-rule"></span>
     ${ws ? `<button class="back-queue text-button" id="bq" aria-label="Back to queue">${pi('arrow-left')}<span>Back to queue</span></button>` : ''}
     <nav class="mode-nav" aria-label="${ws ? 'Call workflow' : 'Main'}">${modes.map(m => `<button data-mode="${m[0]}" class="${active === m[0] ? 'active' : ''}" ${active === m[0] ? 'aria-current="step"' : ''}>${pi(m[1])}<span>${m[2]}</span></button>`).join('')}</nav>
@@ -1148,10 +1184,11 @@ async function render(){
   if(auth && !loaded){ shell(p[0] === 'w' ? '' : p[0]); app.className = 'page'; app.innerHTML = loadingHTML; await ensure(); try{ drafts = JSON.parse(localStorage.getItem(dKey()) || '{}'); }catch(e){} adoptGuestDrafts(); dirty = true; mounted = ''; }
   if(p[0] === 'w') workspaceView(p);
   else if(p[0] === 'systems'){ app.className = 'page'; systemsView(p); }
+  else if(p[0] === 'list'){ app.className = 'page'; listView(); }
   else if(p[0] === 'progress'){ app.className = 'page'; if(mounted !== 'progress' || dirty || !logId){ progressView(p); dirty = false; } }
   else queueView();
   if(logId){ const bob = user() === 'Bobby'; logSheet(logId, '#/' + base, bob, bob ? ((team && team[who]) || []).map(fromServer) : null); }
-  document.title = (p[0] === 'w' && byId(p[1]) ? byId(p[1]).said : ({systems:'Systems', progress:'Progress', signin:'Sign in'}[p[0]] || 'Queue')) + ' · StarWell Call Decks';
+  document.title = (p[0] === 'w' && byId(p[1]) ? byId(p[1]).said : ({systems:'Systems', progress:'Progress', list:'Read list', signin:'Sign in'}[p[0]] || 'Queue')) + ' · StarWell Call Decks';
 }
 /* Keys for reading along: 1, 2, 3 switch the opening; Space, Enter or the right arrow move on; the left arrow goes back. */
 document.addEventListener('keydown', e => {
