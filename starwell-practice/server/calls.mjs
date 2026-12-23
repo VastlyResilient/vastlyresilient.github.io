@@ -98,6 +98,37 @@ async function save(env, key, calls){
   try{ await fs.access(snap); }catch(e){ await fs.mkdir(path.dirname(snap), {recursive:true}); await fs.writeFile(snap, JSON.stringify(calls)); }
 }
 const live = calls => calls.filter(c => !c.deleted);
+/* ---- notes typed before or during a call (the note to keep in mind, and wrap-up words not saved yet) ----
+   One file per caller, a journal of every change, and a daily copy. A note is never removed: when a call
+   is saved, its draft is only marked done, and the note to keep in mind stays. */
+const nFile = (env, key) => path.join(dir(env), 'notes-' + key + '.json');
+const nJournal = (env, key) => path.join(dir(env), 'journal', 'notes-' + key + '.jsonl');
+async function loadNotes(env, key){
+  let txt; try{ txt = await fs.readFile(nFile(env, key), 'utf8'); }catch(e){ if(e.code === 'ENOENT') return {}; throw e; }
+  try{ return JSON.parse(txt); }
+  catch(e){
+    await fs.copyFile(nFile(env, key), nFile(env, key) + '.damaged-' + Date.now()).catch(() => {});
+    const out = {}; try{ (await fs.readFile(nJournal(env, key), 'utf8')).split('\n').forEach(l => { try{ const j = JSON.parse(l); if(j.shop) out[j.shop] = j.note; }catch(e){} }); }catch(e){}
+    return out;
+  }
+}
+async function saveNotes(env, key, notes){
+  await fs.mkdir(dir(env), {recursive:true});
+  const tmp = nFile(env, key) + '.tmp';
+  await fs.writeFile(tmp, JSON.stringify(notes));
+  const fh = await fs.open(tmp, 'r+'); await fh.sync(); await fh.close();
+  await fs.rename(tmp, nFile(env, key));
+  const snap = path.join(dir(env), 'snapshots', 'notes-' + key + '-' + new Date().toISOString().slice(0, 10) + '.json');
+  try{ await fs.access(snap); }catch(e){ await fs.mkdir(path.dirname(snap), {recursive:true}); await fs.writeFile(snap, JSON.stringify(notes)); }
+}
+const NOTE_FIELDS = ['prep','note','quote','contact','outcome','email','nextAction','date','time','cbDate','cbTime','turnOn'];
+function cleanNote(n){
+  const o = {updated:Math.max(0, +n.updated || 0) || Date.now()};
+  NOTE_FIELDS.forEach(k => { if(n[k] != null && n[k] !== '') o[k] = str(n[k], k === 'prep' || k === 'note' ? 6000 : 1000); });
+  if(n.reached) o.reached = Math.min(9, Math.max(0, +n.reached || 0));
+  if(n.done) o.done = true;
+  return o;
+}
 async function storageReport(env){
   let volume = false;
   try{ const m = await fs.readFile('/proc/mounts', 'utf8'); volume = m.split('\n').some(l => l.split(' ')[1] === path.resolve(dir(env))); }catch(e){}
@@ -295,9 +326,31 @@ export async function handleCalls(req, env, raw, ip){
       const all = await load(env, who);
       return json({calls:live(all), deleted:all.filter(c => c.deleted).map(c => c.id)});
     }
+    if(url.pathname === '/calls/notes/list'){
+      if(who === 'bobby') return json({team:{Dan:await loadNotes(env, 'dan'), RJ:await loadNotes(env, 'rj')}});
+      return json({notes:await loadNotes(env, who)});
+    }
+    if(url.pathname === '/calls/notes/save'){
+      if(who === 'bobby') return json({error:'Bobby\'s account is view only.'}, 403);
+      const inc = body.notes && typeof body.notes === 'object' ? body.notes : {};
+      const ids = Object.keys(inc).filter(id => /^[\w-]{1,80}$/.test(id)).slice(0, 200);
+      const n = await locked(async () => {
+        const notes = await loadNotes(env, who); let changed = 0;
+        for(const id of ids){ const x = cleanNote(inc[id] || {}), cur = notes[id];
+          if(cur && (cur.updated || 0) > x.updated) continue;
+          if(cur && cur.prep && !x.prep && !inc[id].clearPrep) x.prep = cur.prep;   // the note to keep in mind is only replaced, never dropped
+          notes[id] = x; changed++;
+          await fs.mkdir(path.dirname(nJournal(env, who)), {recursive:true});
+          await fs.appendFile(nJournal(env, who), JSON.stringify({t:new Date().toISOString(), shop:id, note:x}) + '\n');
+        }
+        if(changed) await saveNotes(env, who, notes);
+        return changed;
+      });
+      return json({ok:true, saved:n});
+    }
     if(url.pathname === '/calls/export'){   // everything, deleted calls included, for a download
-      const keys = who === 'bobby' ? ['dan', 'rj'] : [who], out = {exported:new Date().toISOString()};
-      for(const k of keys) out[USERS[k]] = await load(env, k);
+      const keys = who === 'bobby' ? ['dan', 'rj'] : [who], out = {exported:new Date().toISOString(), notes:{}};
+      for(const k of keys){ out[USERS[k]] = await load(env, k); out.notes[USERS[k]] = await loadNotes(env, k); }
       return json(out);
     }
     if(url.pathname === '/calls/save' || url.pathname === '/calls/delete'){

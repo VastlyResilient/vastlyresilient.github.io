@@ -89,7 +89,7 @@ async function ensure(){
     loadErr = ''; }
   catch(e){ loadErr = e.message; }
   loaded = true; lastLoad = Date.now();
-  setTimeout(flushOutbox, 300);
+  setTimeout(flushOutbox, 300); setTimeout(pullNotes, 500);
 }
 /* our call shape <-> the server's stored shape */
 const toServer = c => ({id:c.id, shop:c.shop, shopName:c.shopName, at:c.at, outcome:c.outcome, reached:c.stage || 0, objection:c.turn || '', answers:{kind:c.kind, notes:c.notes || '', line:c.line || '', quote:c.quote || '', email:c.email || '', time:c.time || '', contact:c.contact || '', opener:c.opener || ''},
@@ -415,7 +415,42 @@ function ready(c){
 const dKey = () => 'sw_drafts_' + (user() || 'guest');
 let drafts = {}; try{ drafts = JSON.parse(localStorage.getItem(dKey()) || '{}'); }catch(e){}
 const draft = id => drafts[id] || (drafts[id] = {stage:0, turn:0, response:'', email:'', cbDate:'', cbTime:'', contact:'', outcome:'', nextAction:'', date:'', time:'', note:'', quote:'', reached:0, turnOn:'', prep:''});
-const keep = () => { try{ localStorage.setItem(dKey(), JSON.stringify(drafts)); }catch(e){} };
+const keep = () => { try{ localStorage.setItem(dKey(), JSON.stringify(drafts)); }catch(e){} clearTimeout(keep.t); keep.t = setTimeout(syncNotes, 1500); };
+/* Notes sync: the note to keep in mind, and anything typed in Wrap up before Save, also go to the server
+   (within seconds of typing), so they are on every device and survive a cleared browser. */
+const NOTE_KEYS = ['prep','note','quote','contact','outcome','email','nextAction','date','time','cbDate','cbTime','turnOn','reached'];
+const noteSig = d => JSON.stringify(NOTE_KEYS.map(k => (d || {})[k] || ''));
+const sentKey = () => 'sw_notes_sent_' + user();
+const readSent = () => { try{ return JSON.parse(localStorage.getItem(sentKey()) || '{}'); }catch(e){ return {}; } };
+let notesBusy = false;
+async function syncNotes(){
+  if(notesBusy || !auth || user() === 'Bobby') return;
+  const sent = readSent(), now = Date.now(), out = {};
+  Object.keys(drafts).forEach(id => { const d = drafts[id]; if(!byId(id)) return; const sig = noteSig(d);
+    if(sent[id] !== sig && (sent[id] || sig !== noteSig({}))){ d._t = now; out[id] = Object.assign({updated:d._t}, ...NOTE_KEYS.map(k => ({[k]:d[k]}))); } });
+  Object.keys(sent).forEach(id => { if(!drafts[id] && sent[id] !== 'done') out[id] = {updated:now, done:true}; });
+  const ids = Object.keys(out); if(!ids.length) return;
+  notesBusy = true;
+  try{ for(let i = 0; i < ids.length; i += 25){ const part = {}; ids.slice(i, i + 25).forEach(id => part[id] = out[id]);
+      await api('/calls/notes/save', {notes:part});
+      const s2 = readSent(); Object.keys(part).forEach(id => { s2[id] = drafts[id] ? noteSig(drafts[id]) : 'done'; if(drafts[id]) drafts[id]._s = drafts[id]._t; });
+      try{ localStorage.setItem(sentKey(), JSON.stringify(s2)); localStorage.setItem(dKey(), JSON.stringify(drafts)); }catch(e){} } }
+  catch(e){} finally{ notesBusy = false; }
+}
+async function pullNotes(){
+  if(!auth || user() === 'Bobby') return;
+  let r; try{ r = await api('/calls/notes/list', {}); }catch(e){ return; }
+  const sent = readSent(); let got = 0;
+  Object.keys(r.notes || {}).forEach(id => { const x = r.notes[id], d = drafts[id];
+    if(!byId(id) || (x.done && !x.prep && !d)) return;
+    const localEdits = d && noteSig(d) !== (sent[id] || noteSig({}));
+    if(localEdits || (d && (d._t || 0) >= (x.updated || 0))) return;
+    if(x.done && !x.prep){ delete drafts[id]; sent[id] = 'done'; got++; return; }   // saved on another device
+    const nd = draft(id); NOTE_KEYS.forEach(k => { nd[k] = x[k] != null && !(x.done && k !== 'prep') ? x[k] : (k === 'reached' ? 0 : ''); });
+    nd._t = nd._s = x.updated; sent[id] = noteSig(nd); got++; });
+  if(got){ try{ localStorage.setItem(sentKey(), JSON.stringify(sent)); localStorage.setItem(dKey(), JSON.stringify(drafts)); }catch(e){} if(mounted === 'queue') queueView(); }
+  syncNotes();
+}
 /* A draft with an outcome or words in it is a call that was made but not saved yet. */
 const unsaved = d => !!d && !!(d.outcome || (d.note || '').trim() || (d.quote || '').trim() || (d.contact || '').trim());
 /* Drafts typed while signed out sit under "guest". After sign-in, move the ones for this caller's companies to their account. */
@@ -683,6 +718,9 @@ function queueView(){
       const q = v => { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
       const rows = []; ['Dan', 'RJ'].forEach(w => (r[w] || []).forEach(c => { const a = c.answers || {}, n = c.next || {};
         rows.push([w, c.shopName, c.shop, (c.at || c.updated || '').slice(0, 16).replace('T', ' '), (OUTS.find(o => o[0] === c.outcome) || [0, c.outcome])[1], a.contact, a.notes, a.quote, a.email, n.action, n.date, a.opener, c.deleted ? 'yes' : ''].map(q).join(',')); }));
+      ['Dan', 'RJ'].forEach(w => Object.entries((r.notes || {})[w] || {}).forEach(([id, x]) => { const co = byId(id);
+        if(x.prep) rows.push([w, co ? co.name : id, id, new Date(x.updated || 0).toISOString().slice(0, 16).replace('T', ' '), 'Note to keep in mind', '', x.prep, '', '', '', '', '', ''].map(q).join(','));
+        if(!x.done && (x.note || x.outcome)) rows.push([w, co ? co.name : id, id, new Date(x.updated || 0).toISOString().slice(0, 16).replace('T', ' '), 'Wrap-up started, not saved' + (x.outcome ? ' (' + ((OUTS.find(o => o[0] === x.outcome) || [0, x.outcome])[1]) + ')' : ''), x.contact, x.note, x.quote, x.email, x.nextAction, x.date, '', ''].map(q).join(',')); }));
       rows.sort(); download('StarWell calls ' + day + '.csv', [cols.join(',')].concat(rows).join('\n'), 'text/csv');
     }catch(e){ toast('Could not download: ' + e.message); } };
   const dc = $('#dl-csv'); if(dc) dc.onclick = () => dl('csv');
@@ -1064,11 +1102,11 @@ render();
 
 /* Retry the outbox when the connection comes back, every minute, and when the tab is opened again.
    Returning to the tab also reloads calls, so a call logged on another device shows up. */
-window.addEventListener('online', () => flushOutbox());
-setInterval(() => { if(document.visibilityState === 'visible') flushOutbox(); }, 60000);
+window.addEventListener('online', () => { flushOutbox(); syncNotes(); });
+setInterval(() => { if(document.visibilityState === 'visible'){ flushOutbox(); syncNotes(); } }, 60000);
 document.addEventListener('visibilitychange', () => {
   if(document.visibilityState !== 'visible' || !auth) return;
-  flushOutbox();
+  flushOutbox(); pullNotes();
   if(loaded && Date.now() - lastLoad > 120000 && ['queue', 'progress'].includes(mounted)){ loaded = false; render(); }
 });
 
