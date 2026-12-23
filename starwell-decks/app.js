@@ -1298,5 +1298,5 @@ document.addEventListener('visibilitychange', () => {
 function download(name, text, type){ const u = URL.createObjectURL(new Blob([text], {type})), a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
 
 /* Close an open PDF menu when clicking anywhere else, or on Escape. */
-document.addEventListener('click', e => { $$('.pdf-menu[open]').forEach(m => { if(!m.contains(e.target)) m.open = false; }); });
-document.addEventListener('keydown', e => { if(e.key === 'Escape') $$('.pdf-menu[open]').forEach(m => { m.open = false; const s = m.querySelector('summary'); if(s) s.focus(); }); });
+document.addEventListener('click', e => { document.querySelectorAll('.pdf-menu[open]').forEach(m => { if(!m.contains(e.target)) m.open = false; }); });
+document.addEventListener('keydown', e => { if(e.key === 'Escape') document.querySelectorAll('.pdf-menu[open]').forEach(m => { m.open = false; const s = m.querySelector('summary'); if(s) s.focus(); }); });
