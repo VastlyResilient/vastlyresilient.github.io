@@ -621,6 +621,7 @@ function shell(active, ws){
   bar.innerHTML = `<a class="brand" href="#/queue" aria-label="StarWell call queue"><img src="assets/starwell-wordmark.png" alt="StarWell" width="183" height="44"></a><span class="header-rule"></span>
     ${ws ? `<button class="back-queue text-button" id="bq" aria-label="Back to queue">${pi('arrow-left')}<span>Back to queue</span></button>` : ''}
     <nav class="mode-nav" aria-label="${ws ? 'Call workflow' : 'Main'}">${modes.map(m => `<button data-mode="${m[0]}" class="${active === m[0] ? 'active' : ''}" ${active === m[0] ? 'aria-current="step"' : ''}>${pi(m[1])}<span>${m[2]}</span></button>`).join('')}</nav>
+    ${ws ? pvToggle('pv-head') : ''}
     <span class="header-user">${auth ? `<strong>${esc(user())}</strong><button class="icon-button" id="so" aria-label="Sign out">${pi('sign-out')}</button>` : `<a href="#/signin">Sign in</a>`}</span>`;
   $$('[data-mode]', bar).forEach(b => b.onclick = () => ws ? go('#/w/' + ws + '/' + b.dataset.mode) : go('#/' + b.dataset.mode));
   const bq = $('#bq'); if(bq) bq.onclick = () => go('#/queue');
@@ -753,6 +754,75 @@ function companyPanel(c, list, i, mode){
         <div><dt>${pi('chat-circle-l')}<span class="sr-only">Reminder</span></dt><dd>Ask how it works today. Let them tell you.</dd></div>
       </dl><button class="source-link text-button" data-src>View sources${pi('arrow-square-out')}</button></div></section>`}</aside>`;
 }
+/* ---------- pain points: three layouts, switched with I / II / III in the header ---------- */
+const PV_KEY = 'sw_painview';
+const pvToggle = cls => `<div class="pv-toggle ${cls}" role="group" aria-label="Pain point layout">${[['I','Cheat card'],['II','Say it, show it, fix it'],['III','Health check']].map((x, i) => `<button data-pv="${i + 1}" aria-pressed="${painView() === i + 1}" title="${x[1]}" aria-label="Layout ${x[0]}: ${x[1]}">${x[0]}</button>`).join('')}</div>`;
+const painView = () => { try{ const v = +localStorage.getItem(PV_KEY); return [1,2,3].includes(v) ? v : 1; }catch(e){ return 1; } };
+const AREA = {phone:['Phones','phone'], site:['Website','desktop-l'], found:['Google','map-pin-l'], social:['Social pages','users'], ai:['AI answers','sparkle-l']};
+const NUMW = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
+const domainOf = u => { const m = String(u || '').match(/^https?:\/\/(?:www\.)?([^/]+)/i); return m ? m[1] : ''; };
+const firstSentence = t => { const x = String(t || '').split(/(?<=[.!?])\s+(?=[A-Z"])/)[0].replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim(); return x.length > 90 ? x.slice(0, x.lastIndexOf(' ', 86)) + '…' : x; };
+/* One pain point, in three lengths: a short title, a line to say out loud, and how the owner can check it himself. */
+function painInfo(f, c){
+  const t = String(f.see || f.t || f.p || ''), l = t.toLowerCase(), site = domainOf(c.site) || 'your website';
+  const nums = t.match(/\(\d{3}\)\s?\d{3}-\d{4}/g) || [];
+  let short = '', say = '', check = '', m;
+  if(f.s === 'phone' && /number/.test(l) && new Set(nums).size >= 2){ const k = new Set(nums).size;
+    short = (NUMW[k] || k) + ' different phone numbers online'; say = 'Customers see ' + (NUMW[k] || k).toLowerCase() + ' different phone numbers for you, depending on where they look.'; check = 'Search the shop on Google and Yelp, then open the website. Compare the numbers.'; }
+  else if((m = t.match(/(\d+(?:\.\d+)?)\s*seconds?/i)) && /pagespeed|speed|load|show/i.test(t) && f.s === 'site'){ const sec = Math.round(+m[1]);
+    short = 'Website takes ' + sec + ' seconds on a phone'; say = 'On a phone, your website takes about ' + sec + ' seconds to show anything.'; check = 'Open ' + site + ' on a phone and count.'; }
+  else if(/^no website|couldn.t find a website|no website/i.test(t)){ short = 'No website'; say = "When I looked you up, I couldn't find a website for you, just the Google listing."; check = 'Search the shop name on a phone.'; }
+  else if((m = t.match(/search for "([^"]+)" shows (\d+) other shops? before his \(he is #(\d+)\)/i))){ short = '#' + m[3] + ' on Google Maps for "' + m[1] + '"'; say = 'When someone searches "' + m[1] + '", ' + m[2] + ' other shop' + (m[2] === '1' ? ' shows' : 's show') + ' up before you.'; check = 'Search "' + m[1] + '" on a phone.'; }
+  else if((m = t.match(/does not show up in the first (\d+) Google Maps results for "([^"]+)"/i))){ short = 'Not in the top ' + m[1] + ' on Google Maps for "' + m[2] + '"'; say = 'When someone searches "' + m[2] + '" on their phone, you don\'t come up in the first ' + m[1] + '.'; check = 'Search "' + m[2] + '" on a phone.'; }
+  else if(/repl/.test(l) && /review/.test(l)){ short = 'Google reviews without a reply'; check = 'Open the Google reviews and look for an owner reply.'; }
+  else if(/holiday|hard to reach|couldn.t reach|no answer|voicemail|call ?back|never called/.test(l)){ check = 'Read the newest Google reviews.'; say = 'One thing customers mention in reviews: ' + firstSentence(t).replace(/^./, ch => ch.toLowerCase()); }
+  if(!short) short = firstSentence(t);
+  return {s:f.s, short, say, check, see:t, why:f.why || '', fix:f.fix || '', u:f.u || ''};
+}
+function painItems(c){
+  const n = c.n || {}, fx = n.fx || [];
+  const src = fx.length ? fx : (n.proof || []).filter(x => !x.note).slice(0, 3).map(x => ({s:x.s, see:x.p || x.t, u:x.u}));
+  const out = src.map(f => painInfo(f, c));
+  if(out[0] && n.say) out[0].say = n.say;
+  out.forEach(x => { if(!x.say) x.say = x.short.replace(/\.?$/, '.'); });
+  return out;
+}
+function painLayout(c, R, seen, shotsHTML){
+  const v = painView(), P = painItems(c), n = c.n || {};
+  if(!P.length) return `<section class="brief-card pain wide"><h3>${pi('warning')}Pain points<span class="tag ok">${esc(seen)}</span></h3><p>Ask how things work today, and let them tell you.</p></section>`;
+  const chip = k => `<span class="pv-chip">${pi((AREA[k] || AREA.found)[1])}${esc((AREA[k] || AREA.found)[0])}</span>`;
+  const head = (label) => `<h3>${pi('warning')}Pain points<span class="pv-style">${label}</span><span class="tag ok">${esc(seen)}</span></h3>${pvToggle('pv-inline')}`;
+  const kind = n.notice ? `<p class="pv-kind">${pi('check-circle')}<span><b>Something kind to say:</b> ${esc(n.notice)}</span></p>` : '';
+  if(v === 2) return `<section class="brief-card pain wide pv pv2">${head('Say it, show it, fix it')}${shotsHTML}
+    <p class="field-help">One card per problem, in the order to bring it up. Read the blue line out loud, use the proof if he pushes back, then offer the fix.</p>
+    <div class="pv2-grid">${P.map((x, i) => `<article class="pv2-card"><div class="pv2-top">${chip(x.s)}<span>Bring up ${['first','second','third','fourth'][i] || i + 1}</span></div>
+      <div class="pv2-say"><p class="pv-lab">${pi('chat-circle-l')}Say it</p><p class="pv2-line">"${esc(x.say)}"</p></div>
+      <div class="pv2-sec"><p class="pv-lab">${pi('magnifying-glass')}Show it</p><p>${esc(x.see)}</p>${x.check ? `<p class="pv-muted">He can check: ${esc(x.check)}</p>` : ''}${isUrl(x.u) ? `<a class="src" href="${esc(String(x.u).split(' ')[0])}" target="_blank" rel="noopener">Source</a>` : ''}</div>
+      ${x.fix ? `<div class="pv2-sec pv2-fix"><p class="pv-lab">${pi('wrench-l')}Fix it, free</p><p>${esc(x.fix)}</p></div>` : ''}</article>`).join('')}</div>${kind}</section>`;
+  if(v === 3){
+    const tiles = [];
+    ['phone','site','found','social'].forEach(k => { const mine = P.filter(x => x.s === k);
+      if(mine.length) tiles.push({k, st:'Needs work', cls:'bad', big:mine.length === 1 ? '1 problem' : mine.length + ' problems', line:mine.map(x => x.short.replace(/[.…]+$/, '')).join('. ') + '.', items:mine}); });
+    const maps = (R && R.maps_rank || []).filter(m => /^\d+$/.test(String(m.position)));
+    if(!tiles.some(t => t.k === 'found') && maps.length && maps.every(m => +m.position <= 3)) tiles.push({k:'found', st:'Doing well', cls:'good', big:'Top 3', line:maps.map(m => '#' + m.position + ' for "' + m.query.replace(/ CT$/, '') + '"').join(', ') + '.', items:[], praise:'He shows up near the top of Google Maps. Mention it as a compliment.'});
+    const ai = (R && R.ai_answers || []).filter(a => a.named != null), yes = ai.filter(a => a.named).length;
+    if(ai.length){ const tools = [...new Set(ai.map(a => a.tool))], named = [...new Set(ai.filter(a => a.named).map(a => a.tool))];
+      tiles.push({k:'ai', st:yes === ai.length ? 'Doing well' : yes ? 'Mixed' : 'Needs work', cls:yes === ai.length ? 'good' : yes ? 'mid' : 'bad', big:yes + ' of ' + ai.length, line:(named.length ? named.join(' and ') + ' named the shop' : 'No AI tool named the shop') + (named.length && named.length < tools.length ? '; ' + tools.filter(t => !named.includes(t)).join(' and ') + ' did not' : '') + '.', items:[], praise:yes ? '' : ''}); }
+    const first = tiles.findIndex(t => t.cls === 'bad'), sel = first < 0 ? 0 : first;
+    return `<section class="brief-card pain wide pv pv3">${head('Health check')}${shotsHTML}
+      <div class="pv3-tiles" role="tablist" aria-label="Areas">${tiles.map((t, i) => `<button role="tab" class="pv3-tile" aria-selected="${i === sel}" data-pv3="${i}"><span class="pv3-row"><span class="pv3-area">${pi(AREA[t.k][1])}${esc(AREA[t.k][0])}</span><span class="pv3-st ${t.cls}">${t.st}</span></span><span class="pv3-big ${t.cls}">${esc(t.big)}</span><span class="pv3-line">${esc(t.line)}</span></button>`).join('')}</div>
+      ${tiles.map((t, i) => `<div class="pv3-detail" role="tabpanel" data-pv3p="${i}" ${i === sel ? '' : 'hidden'}>
+        <h4>${pi(AREA[t.k][1])}${esc(AREA[t.k][0])}: ${esc(t.st === 'Needs work' ? t.big : t.st.toLowerCase())}</h4>
+        ${t.items.length ? `<div class="pv-sayline"><p class="pv-lab">Say</p><p>"${esc(t.items[0].say)}"</p></div>
+        <div class="pv3-items">${t.items.map((x, j) => `<div class="pv3-item"><p class="pv3-ttl">${j + 1}. ${esc(x.short)}</p><p>${esc(x.see)}</p>${x.check ? `<p class="pv-muted">He can check: ${esc(x.check)}</p>` : ''}${x.fix ? `<p><b>Fix, free:</b> ${esc(x.fix)}</p>` : ''}</div>`).join('')}</div>`
+        : `<p>${esc(t.line)} ${t.praise ? esc(t.praise) : ''}</p>`}</div>`).join('')}
+      ${kind}</section>`;
+  }
+  return `<section class="brief-card pain wide pv pv1">${head('Cheat card')}${shotsHTML}
+    <div class="pv-sayline big"><p class="pv-lab">${pi('chat-circle-l')}Say this first</p><p>"${esc(P[0].say)}"</p></div>
+    <div class="pv1-list">${P.map((x, i) => `<details class="pv1-row" ${i === 0 ? 'open' : ''}><summary><span class="pv-num">${i + 1}</span>${chip(x.s)}<span class="pv1-short">${esc(x.short)}</span>${pi('caret-down')}</summary>
+      <div class="pv1-body"><div><p class="pv-lab">What we saw</p><p>${esc(x.see)}${isUrl(x.u) ? ` <a class="src" href="${esc(String(x.u).split(' ')[0])}" target="_blank" rel="noopener">Source</a>` : ''}</p></div>${x.check ? `<div><p class="pv-lab">He can check</p><p>${esc(x.check)}</p></div>` : ''}${x.fix ? `<div><p class="pv-lab">Free fix to offer</p><p>${esc(x.fix)}</p></div>` : ''}</div></details>`).join('')}</div>${kind}</section>`;
+}
 function prepareHTML(c){
   const R = RAW && RAW[c.id], n = c.n, rd = ready(c), rel = relationship(c), sc = script(c), g = O.gifts[c.lead], d = draft(c.id);
   const lead = R ? proofOf(R, c.lead) : [], gp = (R && R.google_profile) || {}, w = (R && R.website) || {};
@@ -774,10 +844,7 @@ function prepareHTML(c){
     ${sn.tie.length ? `<p class="field-help">Local tie: ${sn.tie.map(esc).join(' ')}</p>` : ''}
     <div class="brief-grid">
       ${c.basic ? `<section class="brief-card pain wide"><h3>${pi('info')}What we know<span class="tag ok">${esc(seen)}</span></h3>
-        <ul><li>The owner, the phone number and the Google reviews are verified.</li><li>Open with questions: how new customers find him, and what happens to calls while he's on a job.</li><li>Let him name what gets in the way, then offer a free look at that one thing.</li></ul></section>` : `<section class="brief-card pain wide"><h3>${pi('warning')}Pain points<span class="tag ok">${esc(seen)}</span></h3>
-        ${shots.length ? `<div class="shots">${shots.map((x,i) => `<button class="shot" data-shot="${i}" aria-label="Open screenshot ${i + 1} of ${shots.length} for ${esc(c.said)}"><img src="${esc(x.f)}" alt="${esc(x.t)}" loading="lazy">${i === 0 ? `<span>${pi('magnifying-glass')}${shots.length} screenshot${shots.length === 1 ? '' : 's'}</span>` : ''}</button>`).join('')}</div>` : ''}
-        ${fx.length ? `<ol class="fx">${fx.map(f => `<li><span class="fx-sys">${SYSN[f.s] || ''}</span><dl><div><dt>What we saw</dt><dd>${esc(f.see)}</dd></div>${f.why ? `<div><dt>Why it matters</dt><dd>${esc(f.why)}${isUrl(f.u) ? ` <a class="src" href="${esc(f.u)}" target="_blank" rel="noopener">${esc(f.src)}</a>` : ''}</dd></div>` : ''}${f.fix ? `<div><dt>The fix</dt><dd>${esc(f.fix)}</dd></div>` : ''}</dl></li>`).join('')}</ol>`
-          : pains.length ? `<ol>${pains.map(x => `<li>${esc(x.p || x.t)}${isUrl(x.u) ? ` <a class="src" href="${esc(String(x.u).split(' ')[0])}" target="_blank" rel="noopener">Source</a>` : ''}</li>`).join('')}</ol>` : '<p>Ask how things work today, and let them tell you.</p>'}</section>`}
+        <ul><li>The owner, the phone number and the Google reviews are verified.</li><li>Open with questions: how new customers find him, and what happens to calls while he's on a job.</li><li>Let him name what gets in the way, then offer a free look at that one thing.</li></ul></section>` : painLayout(c, R, seen, shots.length ? `<div class="shots">${shots.map((x,i) => `<button class="shot" data-shot="${i}" aria-label="Open screenshot ${i + 1} of ${shots.length} for ${esc(c.said)}"><img src="${esc(x.f)}" alt="${esc(x.t)}" loading="lazy">${i === 0 ? `<span>${pi('magnifying-glass')}${shots.length} screenshot${shots.length === 1 ? '' : 's'}</span>` : ''}</button>`).join('')}</div>` : '')}
       <section class="brief-card good"><h3>${pi('check-circle')}Strengths<span class="tag ok">${esc(seen)}</span></h3>
         ${goods.length ? `<ul>${goods.map(x => `<li>${esc(pt(x))}</li>`).join('')}</ul>` : '<p>Ask what he is proudest of.</p>'}</section>
       ${dns.length && rd[0] !== 'hold' ? `<section class="brief-card never"><h3>${pi('x')}Do not say</h3><ul>${dns.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
@@ -943,6 +1010,8 @@ function workspaceView(p){
   $('#prv').onclick = () => go('#/w/' + list[i - 1].id + '/' + (mode === 'wrap' ? 'prepare' : mode));
   $('#nxt').onclick = () => go('#/w/' + list[i + 1].id + '/' + (mode === 'wrap' ? 'prepare' : mode));
   $$('[data-src]').forEach(b => b.onclick = () => sourcesDialog(c));
+  $$('[data-pv]').forEach(b => b.onclick = () => { try{ localStorage.setItem(PV_KEY, b.dataset.pv); }catch(e){} const y = scrollY; mounted = ''; render(); requestAnimationFrame(() => scrollTo(0, y)); });
+  $$('[data-pv3]').forEach(b => b.onclick = () => { $$('[data-pv3]').forEach(x => x.setAttribute('aria-selected', x === b)); $$('[data-pv3p]').forEach(x => x.hidden = x.dataset.pv3p !== b.dataset.pv3); });
   const bt = $('#bt'); if(bt) bt.onclick = () => { const open = $('#brief').classList.toggle('is-open'); bt.setAttribute('aria-expanded', open); };
   if(!sameCo && window.innerWidth >= 761){ const m = $('#main-content'); if(m) window.scrollTo(0, 0); }
   /* prepare */
